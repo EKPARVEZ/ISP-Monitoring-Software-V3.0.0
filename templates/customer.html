@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Customer torch{% endblock %}
+{% block header %}Customer torch{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="card-head"><h2>Choose a customer</h2><span class="sub">Live per-destination traffic. Each session is recorded in the audit log.</span>
+    <div class="card-tools">
+      <select class="input" id="router" aria-label="Router"></select>
+      <input class="input search" id="user" list="users" placeholder="PPPoE username" autocomplete="off" aria-label="Username"><datalist id="users"></datalist>
+      <button class="btn primary" id="go"><svg class="icon sm"><use href="#i-search"/></svg>Start</button>
+      <button class="btn" id="pause" hidden><svg class="icon sm"><use href="#i-pause"/></svg>Pause</button>
+    </div></div>
+</section>
+<div id="msg"></div>
+
+<div id="live" hidden>
+  <div class="tiles">
+    <div class="tile"><div class="tile-label">Customer</div><div class="tile-value" id="c-user" style="font-size:19px;overflow-wrap:anywhere">—</div><div class="tile-foot mono" id="c-ip">&nbsp;</div></div>
+    <div class="tile"><div class="tile-label">Download</div><div class="tile-value up" id="c-down">—</div><div class="tile-foot">to the customer</div></div>
+    <div class="tile"><div class="tile-label">Upload</div><div class="tile-value" id="c-up" style="color:var(--info)">—</div><div class="tile-foot">from the customer</div></div>
+    <div class="tile"><div class="tile-label">Ping to customer</div><div class="tile-value" id="c-ping">—</div><div class="tile-foot" id="c-sess">&nbsp;</div></div>
+  </div>
+  <section class="card"><div class="card-head"><h2>Live bandwidth</h2><span class="sub" id="c-method"></span></div><div class="chart-box sm"><canvas id="live-chart"></canvas></div></section>
+  <section class="card"><div class="card-head"><h2>Destinations</h2><span class="sub" id="c-count"></span></div><div id="sites"></div></section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+const params = new URLSearchParams(location.search);
+let cur = null, timer = null, paused = false, chart = null, first = true, running = false;
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const MAXPTS = 60, series = { t: [], up: [], down: [] };
+
+const table = new DataTable($('#sites'), [
+  { key: 'ip', label: 'Remote address', sort: s => s.ip, render: s => `<code>${esc(s.ip)}</code>` },
+  { key: 'host', label: 'Hostname', sort: s => s.hostname, render: s => `<span title="${esc(s.hostname)}">${esc(s.hostname.length > 38 ? s.hostname.slice(0, 36) + '…' : s.hostname)}</span>` },
+  { key: 'country', label: 'Country', sort: s => s.country, render: s => esc(s.country) },
+  { key: 'proto', label: 'Proto / port', render: s => `<span class="tag">${esc(s.proto)}</span> <span class="small muted">${esc(s.ports)}</span>` },
+  { key: 'lat', label: 'Latency', render: s => esc(s.latency), cls: 'dim' },
+  { key: 'down', label: 'Download', sort: s => s.down_bps, render: s => fmt.bps(s.down_bps), cls: 'num' },
+  { key: 'up', label: 'Upload', sort: s => s.up_bps, render: s => fmt.bps(s.up_bps), cls: 'num' },
+  { key: 'total', label: 'Share', sort: s => s.total_bps, render: s => { const t = Math.max(1, cur ? cur.total_down_bps + cur.total_up_bps : 1); const p = s.total_bps / t * 100; return `<span class="bar"><i style="width:${Math.max(2, p)}%"></i></span> <span class="small">${p.toFixed(0)}%</span>`; } },
+], { sortKey: 'total', sortDir: -1, pageSize: 50, empty: '<strong>No destinations in the last sample</strong>The customer may be idle.' });
+
+async function init() {
+  const r = await api('/api/pppoe');
+  const names = Object.keys(r.routers);
+  $('#router').innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+  if (params.get('router') && names.includes(params.get('router'))) $('#router').value = params.get('router');
+  const fill = () => { $('#users').innerHTML = r.rows.filter(x => x.router === $('#router').value && x.status === 'ONLINE').map(x => `<option value="${esc(x.username)}">`).join(''); };
+  $('#router').addEventListener('change', fill); fill();
+  if (params.get('user')) { $('#user').value = params.get('user'); start(); }
+  else if (!names.length) $('#msg').innerHTML = '<div class="notice warn">No routers are configured yet.</div>';
+}
+
+function start() {
+  const router = $('#router').value, user = $('#user').value.trim();
+  if (!router || !user) return fail(new Error('Pick a router and enter a username'));
+  stop(); cur = null; first = true; paused = false; series.t = []; series.up = []; series.down = [];
+  history.replaceState(null, '', `?router=${encodeURIComponent(router)}&user=${encodeURIComponent(user)}`);
+  $('#msg').innerHTML = ''; $('#live').hidden = false; $('#pause').hidden = false; $('#pause').innerHTML = '<svg class="icon sm"><use href="#i-pause"/></svg>Pause';
+  table.set([]); tick(router, user); timer = setInterval(() => tick(router, user), 5000);
+}
+function stop() { if (timer) clearInterval(timer); timer = null; }
+
+async function tick(router, user) {
+  if (paused || running || document.hidden) return;
+  running = true;
+  try {
+    const d = await api(`/api/customer/${encodeURIComponent(router)}/${encodeURIComponent(user)}${first ? '?start=1' : ''}`);
+    first = false; cur = d;
+    $('#c-user').textContent = user; $('#c-ip').textContent = d.user_ip;
+    $('#c-down').textContent = fmt.bps(d.total_down_bps); $('#c-up').textContent = fmt.bps(d.total_up_bps);
+    $('#c-ping').textContent = d.ping; $('#c-sess').textContent = [d.profile, d.uptime && 'online ' + d.uptime].filter(Boolean).join(' · ') || ' ';
+    const dbg = d.debug || {};
+    $('#c-method').textContent = dbg.method === 'torch' ? 'Source: MikroTik torch (3 s sample)'
+      : dbg.method === 'connection-tracking' ? 'Source: connection tracking' + (dbg.error ? ' (torch: ' + dbg.error + ')' : '')
+      : dbg.method === 'interface-counters' ? 'Source: interface counters (per-destination unavailable)' + (dbg.error ? ' - ' + dbg.error : '')
+      : 'No data source worked' + (dbg.error ? ': ' + dbg.error : '');
+    $('#c-count').textContent = `${d.sites.length} destinations`;
+    table.set(d.sites);
+    series.t.push(new Date().toLocaleTimeString()); series.up.push(d.total_up_bps / 1e6); series.down.push(d.total_down_bps / 1e6);
+    if (series.t.length > MAXPTS) Object.values(series).forEach(a => a.shift());
+    draw();
+  } catch (err) {
+    stop(); $('#pause').hidden = true;
+    if (err.status === 404) { $('#live').hidden = true; $('#msg').innerHTML = `<div class="notice warn" role="alert"><strong>${esc(err.message)}.</strong> Torch only works while the customer has an active session.</div>`; }
+    else fail(err);
+  } finally { running = false; }
+}
+
+function draw() {
+  const data = { labels: series.t, datasets: [{ label: 'Download (Mbps)', data: series.down, borderColor: css('--up'), backgroundColor: css('--up') + '22', fill: true, tension: .25, pointRadius: 0, borderWidth: 1.8 },
+    { label: 'Upload (Mbps)', data: series.up, borderColor: css('--info'), backgroundColor: css('--info') + '22', fill: true, tension: .25, pointRadius: 0, borderWidth: 1.8 }] };
+  if (!chart) chart = new Chart($('#live-chart'), { type: 'line', data, options: { animation: false, responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: css('--ink-2'), boxWidth: 12 } } },
+    scales: { x: { ticks: { maxTicksLimit: 6, color: css('--ink-3') }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: css('--ink-3') }, grid: { color: css('--line-soft') } } } } });
+  else { chart.data = data; chart.update('none'); }
+}
+
+$('#go').addEventListener('click', start);
+$('#user').addEventListener('keydown', e => { if (e.key === 'Enter') start(); });
+$('#pause').addEventListener('click', e => { paused = !paused; e.currentTarget.innerHTML = paused ? '<svg class="icon sm"><use href="#i-play"/></svg>Resume' : '<svg class="icon sm"><use href="#i-pause"/></svg>Pause'; });
+window.addEventListener('beforeunload', stop);
+init().catch(fail);
+</script>
+{% endblock %}

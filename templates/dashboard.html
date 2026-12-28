@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block header %}Dashboard{% endblock %}
+{% block content %}
+<div id="strip" class="strip strip-idle" role="status" aria-live="polite">
+  <div class="strip-mark"><svg class="icon"><use href="#i-activity"/></svg></div>
+  <div><div class="strip-title" id="strip-title">Loading status…</div><div class="strip-sub" id="strip-sub">&nbsp;</div></div>
+  <div class="strip-meta" id="strip-meta"></div>
+</div>
+
+<div class="tiles {{ '' if scoped else 'six' }}" id="tiles">
+  <div class="tile"><div class="tile-label">PPPoE customers online</div><div class="tile-value up" id="t-online">—</div><div class="tile-foot" id="t-online-f">&nbsp;</div></div>
+  <div class="tile"><div class="tile-label">PPPoE customers offline</div><div class="tile-value" id="t-offline">—</div><div class="tile-foot" id="t-offline-f">&nbsp;</div></div>
+  <div class="tile"><div class="tile-label">Routers reachable</div><div class="tile-value" id="t-routers">—</div><div class="tile-foot" id="t-routers-f">&nbsp;</div></div>
+  <div class="tile"><div class="tile-label">Interfaces with link down</div><div class="tile-value" id="t-ifaces">—</div><div class="tile-foot" id="t-ifaces-f">&nbsp;</div></div>
+  {% if not scoped %}<div class="tile"><div class="tile-label">Hosts reachable</div><div class="tile-value" id="t-hosts">—</div><div class="tile-foot" id="t-hosts-f">&nbsp;</div></div>
+  <div class="tile"><div class="tile-label">ONUs offline</div><div class="tile-value" id="t-onu">—</div><div class="tile-foot" id="t-onu-f">&nbsp;</div></div>{% endif %}
+</div>
+
+<div class="grid split" style="margin-bottom:20px">
+  <section class="card">
+    <div class="card-head"><h2>Customers online</h2>
+      <div class="card-tools"><div class="seg" id="hist-range"><button data-h="6">6h</button><button data-h="24" class="on">24h</button><button data-h="168">7d</button></div></div></div>
+    <div class="chart-box"><canvas id="hist-chart" aria-label="Online customers over time"></canvas></div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Needs attention</h2><span class="sub" id="problem-count"></span></div>
+    <ul class="list" id="problems" style="max-height:300px;overflow:auto"></ul>
+  </section>
+</div>
+
+<div class="grid cols-2">
+  <section class="card">
+    <div class="card-head"><h2>Routers</h2><div class="card-tools"><a class="btn sm" href="{{ url_for('page_health') }}">Health details</a></div></div>
+    <div id="routers-table"></div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Busiest interfaces</h2><div class="card-tools"><a class="btn sm" href="{{ url_for('page_interfaces') }}">All interfaces</a></div></div>
+    <div id="top-ifaces"></div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:20px" id="ts-card">
+  <div class="card-head"><h2>Top destinations</h2><span class="sub" id="ts-sub"></span>
+    <div class="card-tools"><select class="input" id="ts-range" aria-label="Time range"><option value="6">Last 6 hours</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select></div></div>
+  <div class="ts-body">
+    <div class="ts-donut"><canvas id="ts-chart" width="190" height="190" aria-label="Top destinations"></canvas><div class="ts-center"><span class="muted small">Total visits</span><strong id="ts-total">—</strong></div></div>
+    <ul class="ts-legend" id="ts-legend"></ul>
+  </div>
+  <p class="muted small" style="margin:8px 16px 14px" id="ts-note">Grouped by the network (ASN) that owns each IP; services sharing a network appear together. A visit is a new connection seen on your routers.</p>
+</section>
+<style>.ts-body{display:flex;gap:28px;align-items:center;padding:8px 20px;flex-wrap:wrap}.ts-donut{position:relative;width:190px;height:190px;flex:none}.ts-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}.ts-center strong{font-size:22px}.ts-legend{list-style:none;margin:0;padding:0;flex:1;min-width:240px;display:grid;gap:10px}.ts-legend li{display:flex;align-items:center;gap:10px}.ts-legend .dot{width:10px;height:10px;border-radius:50%;flex:none}.ts-legend .nm{flex:1}.ts-legend .pc{color:var(--ink-3);font-variant-numeric:tabular-nums}</style>
+
+{% if not scoped %}<section class="card" style="margin-top:20px">
+  <div class="card-head"><h2>Recent events</h2><div class="card-tools"><a class="btn sm" href="{{ url_for('page_events') }}">All events</a></div></div>
+  <ul class="list" id="events"></ul>
+</section>{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+const SCOPED = {{ 'true' if scoped else 'false' }};
+let histChart = null, histHours = 24;
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function setTile(id, value, foot, cls) {
+  const v = $('#' + id); v.textContent = value; v.className = 'tile-value' + (cls ? ' ' + cls : '');
+  const f = $('#' + id + '-f'); if (f) f.textContent = foot || ' ';
+}
+
+async function loadSummary() {
+  const s = await api('/api/summary');
+  const p = s.pppoe, pc = s.problems.length;
+  const strip = $('#strip'), anyData = s.routers.total || s.hosts.total || s.olt.total;
+  strip.className = 'strip ' + (!anyData ? 'strip-idle' : pc ? 'strip-bad' : 'strip-ok');
+  $('#strip-title').textContent = !anyData ? 'Nothing is being monitored yet' : pc ? `${pc} ${pc === 1 ? 'problem needs' : 'problems need'} attention` : 'Everything is running normally';
+  $('#strip-sub').textContent = !anyData ? 'Add a router, host or OLT in Settings to get started.'
+    : pc ? s.problems.slice(0, 2).map(x => x.title).join(' · ') + (pc > 2 ? ` · +${pc - 2} more` : '') : `${fmt.num(p.online)} customers online across ${s.routers.total} routers`;
+  $('#strip-meta').textContent = 'Updated ' + fmt.clock(s.time);
+  strip.querySelector('use').setAttribute('href', pc ? '#i-alert' : anyData ? '#i-check' : '#i-activity');
+
+  setTile('t-online', fmt.num(p.online), `of ${fmt.num(p.total)} accounts`, 'up');
+  setTile('t-offline', fmt.num(p.offline), p.disabled ? `${p.disabled} disabled accounts not counted` : '', p.offline ? 'warn' : '');
+  setTile('t-routers', `${s.routers.up}/${s.routers.total}`, s.routers.down ? `${s.routers.down} unreachable` : 'all responding', s.routers.down ? 'down' : '');
+  setTile('t-ifaces', fmt.num(s.interfaces.down), `${fmt.num(s.interfaces.total)} interfaces polled`, s.interfaces.down ? 'down' : '');
+  if (!SCOPED) setTile('t-hosts', `${s.hosts.up}/${s.hosts.total}`, s.hosts.avg_latency !== null ? `avg latency ${s.hosts.avg_latency} ms` : '', s.hosts.down ? 'down' : '');
+  if (!SCOPED) setTile('t-onu', s.olt.total ? fmt.num(s.olt.onu_offline) : '—', s.olt.total ? `of ${fmt.num(s.olt.onu_total)} · ${s.olt.ports_down} PON ports down` : 'no OLT added', s.olt.onu_offline ? 'warn' : '');
+
+  $('#problem-count').textContent = pc ? `${pc} active` : '';
+  $('#problems').innerHTML = pc ? s.problems.map(x => `<li><span class="dot ${x.level === 'critical' ? 'down' : 'warn'}"></span><div class="grow"><div class="t">${esc(x.title)}</div>${x.detail ? `<div class="s">${esc(x.detail)}</div>` : ''}</div></li>`).join('')
+    : `<li><div class="empty" style="width:100%;padding:28px 0"><strong>No active problems</strong>Routers, interfaces, hosts and OLTs are all healthy.</div></li>`;
+
+  $('#routers-table').innerHTML = s.routers.list.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Router</th><th>Status</th><th class="num">CPU</th><th class="num">Memory</th><th class="num">Online</th><th>Uptime</th></tr></thead><tbody>` +
+    s.routers.list.map(r => `<tr class="${r.reachable === false ? 'is-down' : ''}"><td><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.ip)}${r.version ? ' · v' + esc(r.version) : ''}</div></td>
+      <td>${r.reachable === null ? statusBadge('PENDING') : r.reachable ? statusBadge('up', 'Reachable') : `<span title="${esc(r.error)}">${statusBadge('down', 'Unreachable')}</span>`}</td>
+      <td class="num">${r.cpu_load === null || r.cpu_load === undefined ? '—' : r.cpu_load + '%'}</td><td class="num">${r.mem_used_pct === null || r.mem_used_pct === undefined ? '—' : r.mem_used_pct + '%'}</td>
+      <td class="num">${fmt.num(r.online)}</td><td class="small">${esc(r.uptime || '—')}</td></tr>`).join('') + '</tbody></table></div>'
+    : '<div class="empty"><strong>No routers yet</strong>Add a MikroTik router in Settings.</div>';
+
+  $('#top-ifaces').innerHTML = s.interfaces.top.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Interface</th><th class="num">Download</th><th class="num">Upload</th><th>Utilisation</th></tr></thead><tbody>` +
+    s.interfaces.top.map(i => `<tr><td><strong>${esc(i.name)}</strong><div class="small muted">${esc(i.router)}</div></td><td class="num">${fmt.bps(i.rx_bps)}</td><td class="num">${fmt.bps(i.tx_bps)}</td><td>${utilBar(i.util)}</td></tr>`).join('') + '</tbody></table></div>'
+    : '<div class="empty"><strong>No traffic data yet</strong>Rates appear after two polling cycles.</div>';
+}
+
+async function loadEvents() {
+  if (SCOPED) return;
+  const r = await api('/api/events?limit=8');
+  const lvl = { critical: 'down', warning: 'warn', ok: 'up', info: 'info' };
+  $('#events').innerHTML = r.rows.length ? r.rows.map(e => `<li><span class="dot ${lvl[e.level] || 'info'}"></span><div class="grow"><div class="t">${esc(e.title)}</div><div class="s">${esc((e.message || '').replace(/\n/g, ' · '))}</div></div><div class="small muted" title="${esc(fmt.time(e.ts))}">${fmt.ago(e.ts)}</div></li>`).join('')
+    : '<li><div class="empty" style="width:100%;padding:24px 0"><strong>No events yet</strong>Outages and recoveries will be listed here.</div></li>';
+}
+
+async function loadHistory() {
+  const pts = await api('/api/pppoe/history?hours=' + histHours);
+  const labels = pts.map(p => new Date(p.t * 1000).toLocaleString([], histHours > 24 ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' }));
+  const data = { labels, datasets: [{ label: 'Online', data: pts.map(p => p.online), borderColor: css('--accent'), backgroundColor: css('--accent') + '22', fill: true, tension: .25, pointRadius: pts.length < 3 ? 3 : 0, borderWidth: 2 }] };
+  if (histChart) { histChart.data = data; histChart.update('none'); return; }
+  histChart = new Chart($('#hist-chart'), { type: 'line', data, options: {
+    responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false } },
+    scales: { x: { ticks: { maxTicksLimit: 8, color: css('--ink-3') }, grid: { display: false } }, y: { beginAtZero: false, ticks: { color: css('--ink-3'), precision: 0 }, grid: { color: css('--line-soft') } } } } });
+}
+
+$('#hist-range').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#hist-range button').forEach(x => x.classList.toggle('on', x === b)); histHours = +b.dataset.h; loadHistory().catch(fail);
+});
+new MutationObserver(() => { if (histChart) { histChart.destroy(); histChart = null; loadHistory(); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+poll(async () => { await Promise.all([loadSummary(), loadEvents()]); }, 15000);
+poll(loadHistory, 60000);
+
+// ---------------------------------------------------------- top destinations
+const TS_COLORS = ['#3b6cf4', '#e5484d', '#8e5cf0', '#f5a524', '#12a594', '#b6bfd0'];
+let tsChart = null;
+const compact = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
+async function loadTop() {
+  try {
+    const d = await api('/api/topsites?hours=' + $('#ts-range').value);
+    $('#ts-total').textContent = compact(d.total);
+    const rows = d.rows;
+    $('#ts-legend').innerHTML = rows.length ? rows.map((r, i) => `<li><span class="dot" style="background:${r.name === 'Others' ? TS_COLORS[5] : TS_COLORS[i]}"></span><span class="nm">${esc(r.name)}</span><span class="pc">${r.pct}%</span></li>`).join('')
+      : `<li class="muted">${d.enabled ? 'Collecting data. The first numbers appear after a few minutes.' : 'Turned off in Settings → Tuning.'}</li>`;
+    $('#ts-sub').textContent = d.updated ? 'Updated ' + new Date(d.updated * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    $('#ts-note').textContent = d.error || (d.unresolved > 5 ? `${d.unresolved}% of visits are still waiting for their owner lookup.` : 'Grouped by the network (ASN) that owns each IP; services sharing a network appear together. A visit is a new connection seen on your routers.');
+    const data = { labels: rows.map(r => r.name), datasets: [{ data: rows.map(r => r.hits), backgroundColor: rows.map((r, i) => r.name === 'Others' ? TS_COLORS[5] : TS_COLORS[i]), borderWidth: 2, borderColor: css('--surface') || '#fff' }] };
+    if (!rows.length) data.datasets[0] = { data: [1], backgroundColor: [TS_COLORS[5]], borderWidth: 0 };
+    if (tsChart) { tsChart.data = data; tsChart.update(); }
+    else tsChart = new Chart($('#ts-chart'), { type: 'doughnut', data, options: { cutout: '68%', responsive: false, plugins: { legend: { display: false }, tooltip: { enabled: rows.length > 0 } } } });
+  } catch (e) { /* the dashboard still works without this card */ }
+}
+$('#ts-range').addEventListener('change', loadTop);
+loadTop(); setInterval(loadTop, 120000);
+</script>
+{% endblock %}

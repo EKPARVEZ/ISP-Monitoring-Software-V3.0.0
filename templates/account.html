@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}My account{% endblock %}
+{% block header %}My account{% endblock %}
+{% block content %}
+{% if session.get('must_change') %}
+<div class="notice warn" style="margin-bottom:20px" role="alert"><strong>Choose a new password to continue.</strong> The one you signed in with is a default or very common password.</div>
+{% endif %}
+<div class="grid cols-2">
+  <section class="card">
+    <div class="card-head"><h2>Change password</h2><span class="sub">{{ me.name }} · {{ me.role }}</span></div>
+    <div class="card-body">
+      <form class="form-stack" id="pw-form">
+        <div class="field"><label for="pw-old">Current password</label><input class="input" id="pw-old" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="pw-new">New password</label><input class="input" id="pw-new" type="password" autocomplete="new-password" minlength="8" required><span class="hint">At least 8 characters.</span></div>
+        <div class="field"><label for="pw-confirm">Confirm new password</label><input class="input" id="pw-confirm" type="password" autocomplete="new-password" required></div>
+        <div><button class="btn primary" type="submit">Update password</button></div>
+      </form>
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Your access</h2></div>
+    <div class="card-body">
+      <p>You are signed in as <strong>{{ me.name }}</strong> with the <strong>{{ me.role }}</strong> role.</p>
+      <ul style="margin:12px 0 0 18px;color:var(--ink-2)">
+        <li><strong>Viewer</strong> can see every page but cannot change anything.</li>
+        <li><strong>Operator</strong> can also refresh data, manage hosts, use Customer torch and disconnect PPPoE sessions.</li>
+        <li><strong>Admin</strong> can also manage routers, OLTs, Telegram, users and settings.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+$('#pw-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const o = $('#pw-old').value, n = $('#pw-new').value, c = $('#pw-confirm').value;
+  if (n !== c) return fail(new Error('The new passwords do not match'));
+  try {
+    await api('/api/change_password', { method: 'POST', body: { old_password: o, new_password: n } });
+    ok('Password updated'); e.target.reset();
+    setTimeout(() => location.href = '/', 900);
+  } catch (err) { fail(err); }
+});
+</script>
+{% endblock %}

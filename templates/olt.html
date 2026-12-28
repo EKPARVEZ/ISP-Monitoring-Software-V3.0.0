@@ -1,0 +1,376 @@
+{% extends "base.html" %}
+{% block title %}OLT & ONU{% endblock %}
+{% block header %}OLT &amp; ONU{% endblock %}
+{% block content %}
+<div class="row" style="margin-bottom:16px">
+  <span class="muted" id="updated">SNMP polling every 2 minutes.</span><span class="grow"></span>
+  {% if can_operate %}<button class="btn" id="refresh"><svg class="icon sm"><use href="#i-refresh"/></svg>Poll now</button>{% endif %}
+  {% if is_admin %}<button class="btn" id="scan-mib">Scan MIB</button>{% endif %}
+  {% if is_admin %}<button class="btn primary" id="add"><svg class="icon sm"><use href="#i-plus"/></svg>Add OLT</button>{% endif %}
+</div>
+<div id="olts"></div>
+
+<section class="card" id="onu-card" hidden>
+  <div class="card-head">
+    <h2>ONU list</h2><span class="sub" id="onu-sub"></span>
+    <div class="card-tools">
+      <input class="input search" id="q" type="search" placeholder="Search customer, username, MAC, ONU" aria-label="Search ONUs">
+      <select class="input" id="f-olt" aria-label="OLT"></select>
+      <select class="input" id="f-pon" aria-label="PON port"><option value="">All PON ports</option></select>
+      <select class="input" id="f-status" aria-label="Status"><option value="">All statuses</option><option value="ONLINE">Online</option><option value="OFFLINE">Offline</option></select>
+      <select class="input" id="f-power" aria-label="Rx power"><option value="">Any Rx power</option><option value="bad">Bad (below -27 dBm)</option><option value="warn">Weak or strong</option><option value="good">Good</option></select>
+      {% if can_operate %}<button class="btn" id="sug-btn">Suggest links</button><button class="btn" id="imp-btn">Import customers</button>{% endif %}
+      <a class="btn" id="csv" href="#"><svg class="icon sm"><use href="#i-download"/></svg>Export CSV</a>
+    </div>
+  </div>
+  <div id="onu-groups"></div>
+</section>
+
+{% if can_operate %}
+<div id="imp-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="imp-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="imp-title">Import customers</h2></div>
+    <form id="imp-form"><div class="modal-body form-stack" style="max-width:none">
+      <p class="muted small">One ONU per line: <code>onu, customer name, pppoe username, mac, note</code>. The ONU must exist on the selected OLT (e.g. <code>EPON0/1:3</code>). MAC and note are optional. Existing details of those ONUs are replaced.</p>
+      <p class="small"><a href="#" id="imp-tpl">Download a CSV of this OLT's ONUs</a> <span class="muted">fill customer and username in Excel, then upload it here.</span></p>
+      <div class="field"><label for="imp-file">CSV file</label><input type="file" id="imp-file" accept=".csv,text/csv,text/plain"></div>
+      <div class="field"><label for="imp-text">Or paste here</label><textarea class="input" id="imp-text" rows="8" placeholder="EPON0/1:1, Rahim Uddin, rahim@bd, , Mirpur 10"></textarea></div>
+      <div id="imp-out" class="small"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Close</button><button class="btn primary" type="submit">Import</button></div></form>
+  </div>
+</div>
+
+<div id="sug-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="sug-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="sug-title">Suggested links</h2></div>
+    <form id="sug-form"><div class="modal-body form-stack" style="max-width:none">
+      <p class="muted small">The customer's router often dials PPPoE with a MAC a few numbers above the ONU MAC. These pairs are <strong>probable, not certain</strong>: only unique matches are listed. Untick any that look wrong, then save.</p>
+      <div id="sug-list" class="small"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Close</button><button class="btn primary" type="submit" id="sug-save">Save selected</button></div></form>
+  </div>
+</div>
+
+<div id="onu-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="om-title">
+  <div class="modal-box sm">
+    <div class="modal-head"><h2 id="om-title">Edit ONU</h2></div>
+    <form id="onu-form"><div class="modal-body form-stack" style="max-width:none">
+      <p class="muted small" id="om-info"></p>
+      <div class="field"><label for="o-customer">Customer name</label><input class="input" id="o-customer" maxlength="80" placeholder="e.g. Rahim Uddin"></div>
+      <div class="field"><label for="o-user">PPPoE username</label><input class="input" id="o-user" maxlength="64" list="pp-users" autocomplete="off" placeholder="e.g. rahim@bd"><datalist id="pp-users"></datalist><span class="hint" id="o-user-hint">Links this ONU to the customer's PPPoE login, so you see their session status next to the ONU.</span></div>
+      <div class="field"><label for="o-mac">ONU MAC address</label><input class="input" id="o-mac" maxlength="30" placeholder="AA:BB:CC:DD:EE:FF"><span class="hint" id="o-mac-hint"></span></div>
+      <div class="field"><label for="o-note">Note</label><input class="input" id="o-note" maxlength="200" placeholder="Phone, address, package…"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save</button></div></form>
+  </div>
+</div>
+{% endif %}
+
+{% if is_admin %}
+<div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="m-title">Add OLT</h2></div>
+    <form id="form"><div class="modal-body form-stack" style="max-width:none">
+      {% if is_master and panels %}<div class="field"><label for="f-panel">Panel</label><select class="input" id="f-panel"></select><span class="hint">The OLT will be visible only in the selected panel.</span></div>{% endif %}
+      <div class="field"><label for="f-name">Name</label><input class="input" id="f-name" required maxlength="48" placeholder="e.g. Mirpur-OLT-1"></div>
+      <div class="field"><label for="f-ip">IP address</label><input class="input" id="f-ip" required placeholder="10.0.0.10"></div>
+      <div class="field"><label for="f-brand">Brand / model</label><select class="input" id="f-brand">{% for b in brands %}<option>{{ b }}</option>{% endfor %}</select>
+        <span class="hint">PON ports and ONUs are read over SNMP. BDCOM EPON (NMS-EPON-ONU / NMS-OPTICAL-PORT) and BDCOM GPON (NMS-GPON-MIB) use the official MIB OIDs for status, ONU MAC, Rx/Tx optical power, distance and serial; customer router MACs learned in the OLT's FDB table are matched to PPPoE caller-id automatically so the customer name and Tx/Rx sync across all OLTs. V-SOL, HSGQ and Hioso/Haishuo also use their vendor MIBs; C-Data uses its own tables. Syrotech (and any other brand): use Scan MIB with the vendor's MIB file, or Auto-detect on the OLT card.</span></div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label for="f-port">SNMP port</label><input class="input" id="f-port" type="number" min="1" max="65535" value="161"></div>
+        <div class="field"><label for="f-comm">SNMP community</label><input class="input" id="f-comm" placeholder="public"><span class="hint" id="f-comm-hint"></span></div>
+      </div>
+      <details class="field"><summary><strong>Custom OIDs</strong> <span class="muted small">(optional, for optical power, temperature, voltage, MAC)</span></summary>
+        <p class="hint" style="margin:8px 0">Each OID table must be indexed by the ONU's ifIndex. Easiest: save the OLT, then press "Auto-detect" on its card, which reads the real columns from the OLT. Scale multiplies the raw value (0.1 for values in tenths of dBm; empty = automatic for power).</p>
+        <div id="oid-fields" class="form-stack" style="max-width:none"></div>
+      </details>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save OLT</button></div></form>
+  </div>
+</div>
+
+<div id="detect-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dt-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="dt-title">Auto-detect ONU columns</h2></div>
+    <div class="modal-body form-stack" style="max-width:none">
+      <p class="muted small">Reads the OLT's own SNMP tables and shows the columns that belong to the ONUs, with real sample values. Choose what each column is, check the samples, then save.</p>
+      <div id="dt-out"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Close</button><button class="btn primary" id="dt-save" hidden>Save selected</button></div>
+  </div>
+</div>
+
+<div id="mib-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mib-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="mib-title">Scan a MIB file</h2></div>
+    <div class="modal-body form-stack" style="max-width:none">
+      <p class="muted small">Pick the vendor's MIB file (.mib, .my, .txt) - for example the Syrotech EPON/GPON MIB. The ONU status, Rx/Tx power, temperature, voltage, MAC, serial and distance columns are found and listed. Nothing is saved until you press Save selected. OIDs read from a MIB are only as good as the document: check one ONU after saving.</p>
+      <div class="field"><label for="mib-olt">Apply to OLT</label><select class="input" id="mib-olt"></select></div>
+      <div class="field"><label for="mib-file">MIB file(s)</label><input class="input" type="file" id="mib-file" multiple accept=".mib,.my,.txt,.MIB,.MY"><span class="hint">If the MIB imports another file (for example NMS-SMI), choose both files together. Up to 2 MB in total.</span></div>
+      <div id="mib-out"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Close</button><button type="button" class="btn" id="mib-scan">Scan</button><button class="btn primary" id="mib-save" hidden>Save selected</button></div>
+  </div>
+</div>
+
+<div id="explore-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ex-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="ex-title">Explore SNMP</h2></div>
+    <form id="explore-form"><div class="modal-body form-stack" style="max-width:none">
+      <div class="field"><label for="ex-oid">OID to walk</label><input class="input" id="ex-oid" required placeholder="1.3.6.1.4.1.3320.101.10"><span class="hint">Start with the vendor subtree (BDCOM 1.3.6.1.4.1.3320, C-Data 1.3.6.1.4.1.17409, Hioso 1.3.6.1.4.1.25355, V-SOL 1.3.6.1.4.1.37950, HSGQ 1.3.6.1.4.1.50224). Shows up to 300 rows.</span></div>
+      <div id="ex-out"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Close</button><button class="btn primary" type="submit">Walk</button></div></form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const IS_ADMIN = {{ 'true' if is_admin else 'false' }}, CAN_OPERATE = {{ 'true' if can_operate else 'false' }};
+const PRESET_BRANDS = {{ preset_brands|tojson }};
+const OID_FIELDS = [['rx', 'ONU Rx power (dBm)'], ['tx', 'ONU Tx power (dBm)'], ['temp', 'ONU temperature (°C)'], ['volt', 'ONU voltage (V)'], ['mac', 'ONU MAC address'], ['dist', 'ONU distance (m)'], ['sn', 'ONU serial number'], ['desc', 'ONU description / name']];
+let DATA = {}, ONUS = [], CUR = '', editKey = null;
+
+function oltCard(name, o) {
+  const rows = o.rows || [];
+  const st = o.reachable === null ? statusBadge('PENDING') : o.reachable && !o.error ? badge('up', 'Reachable') : o.reachable ? badge('warn', 'Reachable, check setup') : badge('down', 'Unreachable');
+  const tools = (IS_ADMIN ? `<button class="btn sm" data-detect="${esc(name)}">Auto-detect</button><button class="btn sm" data-explore="${esc(name)}">Explore SNMP</button><button class="btn sm" data-edit="${esc(name)}"><svg class="icon sm"><use href="#i-edit"/></svg>Edit</button><button class="btn sm danger" data-del="${esc(name)}"><svg class="icon sm"><use href="#i-trash"/></svg>Delete</button>` : '');
+  const tiles = rows.length ? `<div class="olt-sum small" style="display:flex;gap:20px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--line, #0001)">
+      <span><strong>${o.pon_up}</strong> PON active</span><span><strong style="color:${o.pon_down ? 'var(--down)' : 'inherit'}">${o.pon_down}</strong> PON down</span>
+      <span><strong style="color:var(--up)">${o.onu_online}</strong> ONU online</span><span><strong style="color:${o.onu_offline ? 'var(--down)' : 'inherit'}">${o.onu_offline}</strong> ONU offline</span></div>` : '';
+  const noPower = o.reachable && (o.onu_online + o.onu_offline) > 0 && !PRESET_BRANDS.includes(o.brand) && !Object.keys(o.oids || {}).some(k => k === 'rx' || k === 'mac' || k === 'status');
+  const hint = noPower && IS_ADMIN ? `<div class="notice" style="margin:12px 20px">ONUs found, but Rx power and MAC are not set up for this OLT. Press <strong>Auto-detect</strong> to read them from the OLT.</div>` : '';
+  const warn = hint + ((o.warnings || []).length ? `<div class="notice" style="margin:12px 20px">${o.warnings.map(esc).join('<br>')}</div>` : '');
+  const body = rows.length ? `<div class="table-wrap tall"><table class="data"><thead><tr><th>PON port</th><th>Status</th><th class="num">ONUs</th><th class="num">Online</th><th class="num">Offline</th><th class="num">Avg distance</th></tr></thead><tbody>` +
+    rows.map(r => `<tr class="${r.status === 'DOWN' ? 'is-down' : (r.total && r.offline / r.total >= 0.2) ? 'is-warn' : ''}"><td><strong>${esc(r.port)}</strong></td><td>${statusBadge(r.status)}</td><td class="num">${r.total}</td><td class="num">${r.online}</td>
+      <td class="num">${r.offline ? `<strong style="color:var(--down)">${r.offline}</strong>` : 0}</td><td class="num">${r.distance ? r.distance + ' m' : '—'}</td></tr>`).join('') + '</tbody></table></div>'
+    : `<div class="empty"><strong>${o.reachable === null ? 'Waiting for the first poll…' : 'No PON data'}</strong>${esc(o.error || 'Data appears within a few seconds.')}</div>`;
+  return `<section class="card"><div class="card-head"><h2>${esc(name)}</h2><span class="sub">${esc(o.ip)} · ${esc(o.brand)}${o.sysname ? ' · ' + esc(o.sysname) : ''}${o.uptime_s ? ' · up ' + fmt.dur(o.uptime_s) : ''}</span>
+    <div class="card-tools">${st}${tools}</div></div>${tiles}${warn}${body}</section>`;
+}
+
+const pw = (v, lvl) => v === null || v === undefined ? '<span class="muted">—</span>' : `<span style="font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;color:${lvl === 'bad' ? 'var(--down)' : lvl === 'warn' ? 'var(--warn)' : 'var(--up)'}">${v.toFixed(1)} dBm</span>`;
+const txLevel = v => v === null || v === undefined ? '' : (v < -10 || v > 10 ? 'bad' : v < -5 || v > 7 ? 'warn' : 'good');
+const num = (v, u) => v === null || v === undefined ? '<span class="muted">—</span>' : `<span style="white-space:nowrap">${v} ${u}</span>`;
+const head = `<thead><tr><th>ONU</th><th>Status</th><th>Customer / PPPoE user</th><th>MAC address</th><th class="num">Rx power</th><th class="num">Tx power</th><th class="num">Temp</th><th class="num">Voltage</th><th class="num">Distance</th>${CAN_OPERATE ? '<th></th>' : ''}</tr></thead>`;
+const onuRow = r => `<tr class="${r.status === 'OFFLINE' ? 'is-down' : ''}"><td><code>${esc(r.key)}</code></td><td>${statusBadge(r.status)}</td>
+  <td>${r.customer || r.username ? `${r.customer ? `<strong>${esc(r.customer)}</strong>` : ''}${r.auto ? ` <span class="tag" title="Found automatically, not saved. Edit to keep it.">auto: ${esc(r.auto)}</span>` : ''}${r.username ? `<div class="small"><code>${esc(r.username)}</code> ${r.pppoe ? (r.pppoe.status === 'ONLINE' ? badge('up', 'PPPoE online') : badge('down', 'PPPoE ' + r.pppoe.status.toLowerCase())) + `<span class="muted"> ${esc(r.pppoe.router)}${r.pppoe.address && r.pppoe.address !== '—' ? ' · ' + esc(r.pppoe.address) : ''}</span>` : '<span class="muted">not found on any router</span>'}</div>` : ''}${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}` : '<span class="muted">—</span>'}</td>
+  <td>${r.mac_shown ? `<code>${esc(r.mac_shown)}</code>` : '<span class="muted">—</span>'}</td><td class="num">${pw(r.rx, r.rx_level)}</td>
+  <td class="num">${pw(r.tx, txLevel(r.tx))}</td><td class="num">${num(r.temp, '°C')}</td><td class="num">${num(r.volt, 'V')}</td><td class="num">${num(r.dist, 'm')}</td>
+  ${CAN_OPERATE ? `<td class="actions"><button class="btn sm" data-onu="${esc(r.key)}"><svg class="icon sm"><use href="#i-edit"/></svg>Edit</button></td>` : ''}</tr>`;
+const natCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+const openGroups = new Set(), closedGroups = new Set();
+
+function applyFilter() {
+  const q = $('#q').value.trim().toLowerCase(), pon = $('#f-pon').value, st = $('#f-status').value, pwr = $('#f-power').value;
+  const filtered = !!(q || pon || st || pwr);
+  const rows = ONUS.filter(r => (!pon || r.port === pon) && (!st || r.status === st) && (!pwr || r.rx_level === pwr) &&
+    (!q || [r.key, r.customer, r.username, r.mac_shown, r.note, ...(r.user_macs || [])].some(v => (v || '').toLowerCase().includes(q))));
+  const on = ONUS.filter(r => r.status === 'ONLINE').length;
+  $('#onu-sub').textContent = `${ONUS.length} ONUs · ${on} online · ${ONUS.length - on} offline · showing ${rows.length}`;
+  const groups = {}; rows.forEach(r => (groups[r.port] = groups[r.port] || []).push(r));
+  const ports = Object.keys(groups).sort(natCmp);
+  $('#onu-groups').innerHTML = ports.length ? ports.map(p => {
+    const g = groups[p].sort((a, b) => a.onu - b.onu), off = g.filter(r => r.status !== 'ONLINE').length;
+    const open = filtered || openGroups.has(p) || (!closedGroups.has(p) && off > 0);
+    return `<details class="onu-group" data-port="${esc(p)}" ${open ? 'open' : ''} style="border-top:1px solid var(--line, #0001)"><summary style="cursor:pointer;padding:12px 20px;display:flex;gap:16px;align-items:center"><strong>${esc(p)}</strong>
+      <span class="small muted">${g.length} ONUs</span><span class="small" style="color:var(--up)">${g.length - off} online</span>${off ? `<span class="small" style="color:var(--down)">${off} offline</span>` : ''}</summary>
+      <div class="table-wrap"><table class="data">${head}<tbody>${g.map(onuRow).join('')}</tbody></table></div></details>`;
+  }).join('') : '<div class="empty"><strong>No ONUs found</strong>The OLT has not reported ONUs yet, or the filters hide them.</div>';
+}
+$('#onu-groups').addEventListener('toggle', e => {
+  const d = e.target; if (!d.classList || !d.classList.contains('onu-group')) return;
+  (d.open ? openGroups : closedGroups).add(d.dataset.port); (d.open ? closedGroups : openGroups).delete(d.dataset.port);
+}, true);
+
+async function loadOnus() {
+  if (!CUR) return;
+  const d = await api('/api/olt/' + encodeURIComponent(CUR) + '/onus');
+  ONUS = d.onus;
+  const sel = $('#f-pon'), cur = sel.value, ports = [...new Set(ONUS.map(r => r.port))].sort(natCmp);
+  sel.innerHTML = '<option value="">All PON ports</option>' + ports.map(p => `<option>${esc(p)}</option>`).join(''); sel.value = ports.includes(cur) ? cur : '';
+  $('#csv').href = '/api/olt/' + encodeURIComponent(CUR) + '/onus.csv';
+  applyFilter();
+}
+
+async function load() {
+  DATA = await api('/api/olt');
+  const names = Object.keys(DATA);
+  $('#olts').innerHTML = names.length ? names.map(n => oltCard(n, DATA[n])).join('')
+    : `<section class="card"><div class="empty"><strong>No OLT added yet</strong>${IS_ADMIN ? 'Use "Add OLT" to monitor PON ports and ONUs over SNMP.' : 'Ask an admin to add one.'}</div></section>`;
+  const t = Math.max(0, ...names.map(n => DATA[n].updated || 0)); if (t) $('#updated').textContent = 'Last polled ' + fmt.ago(t) + ' · polling every 2 minutes';
+  const withOnus = names.filter(n => (DATA[n].onu_online + DATA[n].onu_offline) > 0 || DATA[n].reachable);
+  $('#onu-card').hidden = !withOnus.length;
+  const fo = $('#f-olt'), prev = CUR;
+  fo.innerHTML = withOnus.map(n => `<option>${esc(n)}</option>`).join('');
+  CUR = withOnus.includes(prev) ? prev : (withOnus[0] || ''); fo.value = CUR;
+  await loadOnus();
+}
+
+['input', 'change'].forEach(ev => ['#q', '#f-pon', '#f-status', '#f-power'].forEach(s => $(s).addEventListener(ev, applyFilter)));
+$('#f-olt').addEventListener('change', e => { CUR = e.target.value; $('#f-pon').value = ''; loadOnus().catch(fail); });
+
+let userListLoaded = false;
+async function loadUserList() {
+  if (userListLoaded) return; userListLoaded = true;
+  try { const d = await api('/api/pppoe'); $('#pp-users').innerHTML = [...new Set(d.rows.map(r => r.username))].sort().slice(0, 20000).map(u => `<option value="${esc(u)}">`).join(''); } catch (e) { userListLoaded = false; }
+}
+if (CAN_OPERATE) {
+  $('#imp-btn').addEventListener('click', () => { $('#imp-out').textContent = ''; $('#imp-text').value = ''; openModal('imp-modal'); });
+  $('#imp-tpl').addEventListener('click', e => { e.preventDefault(); location.href = '/api/onus/template?olt=' + encodeURIComponent(CUR); });
+  let SUG = [];
+  $('#sug-btn').addEventListener('click', e => busy(e.currentTarget, async () => {
+    SUG = (await api('/api/onus/suggest?olt=' + encodeURIComponent(CUR))).rows;
+    $('#sug-save').disabled = !SUG.length;
+    $('#sug-list').innerHTML = SUG.length ? `<table class="table"><thead><tr><th></th><th>ONU</th><th>ONU MAC</th><th>PPPoE user</th><th>Caller MAC</th><th>Session</th></tr></thead><tbody>` +
+      SUG.map((r, i) => `<tr><td><input type="checkbox" data-i="${i}" checked aria-label="Use"></td><td><code>${esc(r.key)}</code></td><td><code>${esc(r.mac)}</code></td><td>${esc(r.username)}${r.comment ? `<br><span class="muted">${esc(r.comment)}</span>` : ''}</td><td><code>${esc(r.caller_id)}</code></td><td>${esc(r.status)} · ${esc(r.router)}</td></tr>`).join('') + '</tbody></table>'
+      : '<div class="empty"><strong>No probable matches</strong>Learned customer MACs and ONU descriptions are auto-matched to PPPoE caller-ids on every poll. For the rest, use Import customers, enter the ONU MAC manually, or name the ONUs on the OLT with the PPPoE username.</div>';
+    openModal('sug-modal');
+  }, 'Searching…').catch(fail));
+  $('#sug-form').addEventListener('submit', e => { e.preventDefault(); busy($('#sug-save'), async () => {
+    const links = $$('#sug-list input:checked').map(c => SUG[+c.dataset.i]).map(r => ({ key: r.key, username: r.username, customer: r.comment }));
+    const d = await api('/api/onus/link', { method: 'POST', body: { olt: CUR, links } });
+    ok(d.saved + ' ONUs linked'); closeModal('sug-modal'); loadOnus().catch(fail);
+  }, 'Saving…').catch(fail); });
+  $('#imp-file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) $('#imp-text').value = await f.text(); e.target.value = ''; });
+  $('#imp-form').addEventListener('submit', e => { e.preventDefault(); busy($('#imp-form button[type=submit]'), async () => {
+    const d = await api('/api/onus/import', { method: 'POST', body: { olt: CUR, csv: $('#imp-text').value } });
+    $('#imp-out').innerHTML = `<strong>${d.saved} saved</strong>${d.error_count ? `, ${d.error_count} skipped:<br>${d.errors.map(esc).join('<br>')}` : ''}`;
+    if (d.saved) { ok(d.saved + ' ONUs updated'); loadOnus().catch(fail); }
+  }, 'Importing…').catch(fail); });
+  $('#refresh').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/olt/refresh', { method: 'POST' }); await new Promise(r => setTimeout(r, 4000)); await load(); }, 'Polling…').catch(fail));
+  $('#onu-groups').addEventListener('click', e => {
+    const b = e.target.closest('[data-onu]'); if (!b) return;
+    const r = ONUS.find(x => x.key === b.dataset.onu); if (!r) return; editKey = r.key;
+    $('#om-title').textContent = 'Edit ' + r.key;
+    $('#om-info').textContent = `${CUR} · ${r.port} · ${r.status.toLowerCase()}${r.rx !== null && r.rx !== undefined ? ' · Rx ' + r.rx.toFixed(1) + ' dBm' : ''}${r.tx !== null && r.tx !== undefined ? ' · Tx ' + r.tx.toFixed(1) + ' dBm' : ''}`;
+    $('#o-customer').value = r.customer || ''; $('#o-user').value = r.username || ''; $('#o-mac').value = r.mac_saved || ''; $('#o-note').value = r.note || '';
+    const learned = (r.user_macs || []).filter(m => m !== r.mac);
+    $('#o-mac-hint').textContent = (r.mac ? `Detected from the OLT: ${r.mac}. ` : 'The OLT did not report a MAC for this ONU. ') +
+      (learned.length ? `Customer router MACs learned behind this ONU: ${learned.join(', ')} (auto-matched to PPPoE caller-id).` : 'Enter a MAC here to keep it with the customer.');
+    loadUserList(); openModal('onu-modal'); $('#o-customer').focus();
+  });
+  $('#onu-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await api('/api/onu', { method: 'POST', body: { olt: CUR, key: editKey, customer: $('#o-customer').value, mac: $('#o-mac').value, note: $('#o-note').value, username: $('#o-user').value } });
+      closeModal('onu-modal'); ok('ONU saved'); loadOnus().catch(fail); } catch (err) { fail(err); }
+  });
+}
+
+if (IS_ADMIN) {
+  let editing = false;
+  $('#oid-fields').innerHTML = OID_FIELDS.map(([k, label]) => `<div class="form-grid" style="grid-template-columns:2fr 1fr"><div class="field"><label for="oid-${k}">${label}</label><input class="input" id="oid-${k}" placeholder="1.3.6.1.4.1…"></div><div class="field"><label for="sc-${k}">Scale</label><input class="input" id="sc-${k}" placeholder="auto"></div></div>`).join('');
+  const open = (name) => {
+    editing = !!name; const o = name ? DATA[name] : {};
+    $('#m-title').textContent = name ? 'Edit OLT' : 'Add OLT';
+    $('#f-name').value = name || ''; $('#f-name').readOnly = editing; $('#f-ip').value = o.ip || ''; $('#f-brand').value = o.brand || 'C-Data GPON';
+    $('#f-port').value = o.port || 161; $('#f-comm').value = ''; $('#f-comm-hint').textContent = editing ? 'Leave empty to keep the saved community.' : 'Defaults to "public".';
+    OID_FIELDS.forEach(([k]) => { const s = (o.oids || {})[k] || {}; $('#oid-' + k).value = s.oid || ''; $('#sc-' + k).value = s.scale || ''; });
+    if ($('#f-panel')) { const ps = {{ panels|tojson }}; $('#f-panel').innerHTML = ps.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); $('#f-panel').value = o.panel || ({{ current_panel|tojson }} !== '*' ? {{ current_panel|tojson }} : (ps[0] ? ps[0].id : '')); }
+    openModal('modal'); $('#f-name').focus();
+  };
+  $('#add').addEventListener('click', () => open(null));
+
+  // ---- Scan MIB: read a vendor MIB file and pick the ONU columns (nothing is saved until "Save selected")
+  const MIB_KINDS = [['status', 'ONU online/offline status'], ['rx', 'Rx power'], ['tx', 'Tx power'], ['temp', 'Temperature'], ['volt', 'Voltage'], ['mac', 'MAC address'], ['dist', 'Distance'], ['sn', 'Serial number'], ['desc', 'Description / name']];
+  let mibRes = null;
+  $('#scan-mib').addEventListener('click', () => {
+    const names = Object.keys(DATA);
+    if (!names.length) { fail(new Error('Add an OLT first, then scan its MIB')); return; }
+    $('#mib-olt').innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+    $('#mib-out').innerHTML = ''; $('#mib-save').hidden = true; mibRes = null; $('#mib-file').value = '';
+    openModal('mib-modal');
+  });
+  $('#mib-scan').addEventListener('click', e => busy(e.currentTarget, async () => {
+    const files = [...$('#mib-file').files];
+    if (!files.length) throw new Error('Choose a MIB file first');
+    if (files.reduce((n, f) => n + f.size, 0) > 1800000) throw new Error('These files are over 2 MB. Use the command line tool: python tools/mib2oid.py <file>');
+    const body = { brand: (DATA[$('#mib-olt').value] || {}).brand, files: await Promise.all(files.map(async f => ({ name: f.name, text: await f.text() }))) };
+    mibRes = await api('/api/olt/mibscan', { method: 'POST', body });
+    const cols = mibRes.columns, any = MIB_KINDS.some(([k]) => cols[k].length);
+    $('#mib-out').innerHTML = any ? `<p class="small muted">${fmt.num(mibRes.objects)} objects read${mibRes.vendor ? ' · ' + esc(mibRes.vendor) + ' (enterprise ' + esc(mibRes.enterprise) + ')' : ''}${mibRes.unresolved ? ' · ' + mibRes.unresolved + ' could not be resolved (a MIB it imports is missing)' : ''}</p>
+      <div class="table-wrap tall" style="max-height:340px"><table class="data"><thead><tr><th>Field</th><th>Column from the MIB</th><th>Scale</th></tr></thead><tbody>${MIB_KINDS.filter(([k]) => cols[k].length).map(([k, label]) => `<tr data-kind="${k}"><td>${label}</td>
+        <td><select class="input mib-pick"><option value="">Ignore</option>${cols[k].map((c, i) => `<option value="${i}" ${i === 0 ? 'selected' : ''}>${esc(c.name)} · ${esc(c.oid)}${c.units ? ' · ' + esc(c.units) : ''}</option>`).join('')}</select>
+          ${k === 'status' ? '<div class="small muted" style="margin-top:6px">Online values <input class="input mib-online" style="width:90px" placeholder="e.g. 1"></div>' : ''}</td>
+        <td><input class="input mib-scale" style="width:70px" placeholder="auto"></td></tr>`).join('')}</tbody></table></div>
+      <p class="small muted">Index: ${esc(cols.status[0] ? cols.status[0].index_names.join(', ') : '')}. "Auto" works for most power, temperature and voltage columns.</p>`
+      : '<div class="empty"><strong>No ONU columns recognised</strong>The MIB may describe another device type, or it imports a file you did not select.</div>';
+    const fill = tr => { const c = cols[tr.dataset.kind][+tr.querySelector('.mib-pick').value]; if (!c) return;
+      tr.querySelector('.mib-scale').value = c.scale || ''; const on = tr.querySelector('.mib-online'); if (on) on.value = (c.online || []).join(','); };
+    $$('#mib-out tr[data-kind]').forEach(tr => { fill(tr); tr.querySelector('.mib-pick').addEventListener('change', () => fill(tr)); });
+    $('#mib-save').hidden = !any;
+  }, 'Reading…').catch(fail));
+  $('#mib-save').addEventListener('click', e => busy(e.currentTarget, async () => {
+    const name = $('#mib-olt').value, oids = { ...((DATA[name] || {}).oids || {}) };
+    $$('#mib-out tr[data-kind]').forEach(tr => { const k = tr.dataset.kind, c = mibRes.columns[k][+tr.querySelector('.mib-pick').value]; if (!c) return;
+      oids[k] = { oid: c.oid, scale: tr.querySelector('.mib-scale').value.trim(), index: c.index,
+        online: k === 'status' ? (tr.querySelector('.mib-online').value || '').split(',').map(x => x.trim()).filter(Boolean) : undefined }; });
+    await api('/api/olt/oids', { method: 'POST', body: { name, oids } });
+    closeModal('mib-modal'); ok('Saved - polling…'); setTimeout(() => load().catch(fail), 5000);
+  }, 'Saving…').catch(fail));
+  let exOlt = '', dtOlt = '';
+  const USE = [['', 'Ignore'], ['status', 'ONU online/offline status'], ['rx', 'Rx power'], ['tx', 'Tx power'], ['temp', 'Temperature'], ['volt', 'Voltage'], ['mac', 'MAC address'], ['dist', 'Distance'], ['sn', 'Serial number'], ['desc', 'Description / name']];
+  async function runDetect(name) {
+    dtOlt = name; $('#dt-title').textContent = 'Auto-detect · ' + name; $('#dt-save').hidden = true;
+    $('#dt-out').innerHTML = '<p class="muted">Starting…</p>'; openModal('detect-modal');
+    try {
+      await api('/api/olt/autodetect', { method: 'POST', body: { name } });
+      let job;
+      for (;;) {
+        await new Promise(r => setTimeout(r, 2000));
+        job = await api('/api/olt/autodetect/' + encodeURIComponent(name));
+        if (job.state === 'running') { $('#dt-out').innerHTML = `<p class="muted">Reading the OLT… ${job.elapsed}s. Big OLTs can take a few minutes. You can keep this window open.</p>`; continue; }
+        break;
+      }
+      if (job.state === 'error') throw new Error(job.error);
+      const d = job.result, cur = (DATA[name] || {}).oids || {};
+      const have = {}; Object.entries(cur).forEach(([k, v]) => have[v.oid] = k);
+      $('#dt-out').innerHTML = d.columns.length ? `<p class="small muted">${d.onus} ONU interfaces · ${fmt.num(d.walked)} OIDs read${d.truncated ? ' (stopped at the limit)' : ''}</p><div class="table-wrap tall" style="max-height:340px"><table class="data"><thead><tr><th>Column OID</th><th>Looks like</th><th>Real values</th><th>Use as</th><th>Scale</th></tr></thead><tbody>${d.columns.map((c, i) => {
+        const sel = have[c.oid] || c.suggest;
+        return `<tr><td><code>${esc(c.oid)}</code></td><td>${esc(c.kind)}${c.range ? `<div class="small muted">${c.range[0]} … ${c.range[1]}</div>` : ''}</td><td class="small">${c.counts ? Object.entries(c.counts).map(([v, n]) => `value <strong>${esc(v)}</strong>: ${n} ONUs`).join('<br>') : c.samples.map(esc).join('<br>')}</td>
+          <td><select class="input dt-use" data-oid="${esc(c.oid)}" data-index="${esc(c.index)}">${USE.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+          <td><input class="input dt-scale" style="width:70px" placeholder="auto" value="${esc((Object.values(cur).find(v => v.oid === c.oid) || {}).scale || '')}">
+            ${c.kind === 'status' ? `<div class="small muted" style="margin-top:6px">Online values<br><input class="input dt-online" style="width:90px" placeholder="e.g. 1,3" value="${esc(((Object.values(cur).find(v => v.oid === c.oid) || {}).online || c.online_guess || []).join(','))}"></div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+        ${d.mode === 'suffix' ? '<p class="small muted">These ONUs are not interfaces: the table is indexed PON.ONU. Pick the column that holds ONU status, and tick which of its values mean <strong>online</strong>. The most common value is suggested. Check it against an ONU you know is offline.</p>' : ''}`
+        : '<div class="empty"><strong>No ONU columns found</strong>Use Explore SNMP and send the output so the OIDs can be mapped.</div>';
+      $('#dt-save').hidden = !d.columns.length;
+    } catch (err) { $('#dt-out').innerHTML = `<div class="notice bad">${esc(err.message || err)}</div>`; }
+  }
+  $('#dt-save').addEventListener('click', e => busy(e.currentTarget, async () => {
+    const oids = {};
+    $$('#dt-out tr').forEach(tr => { const sel = tr.querySelector('.dt-use'); if (sel && sel.value) oids[sel.value] = { oid: sel.dataset.oid, scale: tr.querySelector('.dt-scale').value.trim(), index: sel.dataset.index, online: sel.value === 'status' ? (tr.querySelector('.dt-online')?.value || '').split(',').map(x => x.trim()).filter(Boolean) : undefined }; });
+    await api('/api/olt/oids', { method: 'POST', body: { name: dtOlt, oids } });
+    closeModal('detect-modal'); ok('Saved - polling…'); setTimeout(() => load().catch(fail), 5000);
+  }, 'Saving…').catch(fail));
+  $('#olts').addEventListener('click', async e => {
+    const ed = e.target.closest('[data-edit]'), de = e.target.closest('[data-del]'), ex = e.target.closest('[data-explore]'), dt = e.target.closest('[data-detect]');
+    if (ed) open(ed.dataset.edit);
+    if (dt) runDetect(dt.dataset.detect);
+    if (ex) { exOlt = ex.dataset.explore; $('#ex-title').textContent = 'Explore SNMP · ' + exOlt; $('#ex-out').innerHTML = ''; openModal('explore-modal'); $('#ex-oid').focus(); }
+    if (de && await confirmDialog(`Delete ${de.dataset.del}? Its alerts stop immediately.`, { title: 'Delete OLT', confirmText: 'Delete', danger: true })) {
+      try { await api('/api/olts', { method: 'DELETE', body: { name: de.dataset.del } }); ok('OLT deleted'); load(); } catch (err) { fail(err); }
+    }
+  });
+  $('#explore-form').addEventListener('submit', e => {
+    e.preventDefault();
+    busy($('#explore-form button[type=submit]'), async () => {
+      const d = await api('/api/olt/explore', { method: 'POST', body: { name: exOlt, oid: $('#ex-oid').value } });
+      $('#ex-out').innerHTML = d.rows.length ? `<div class="table-wrap tall" style="max-height:320px"><table class="data"><thead><tr><th>OID</th><th>Value</th></tr></thead><tbody>${d.rows.map(r => `<tr><td><code>${esc(r.oid)}</code></td><td>${esc(r.value)}</td></tr>`).join('')}</tbody></table></div>${d.truncated ? '<p class="hint">Showing the first 300 rows. Walk a narrower OID.</p>' : ''}`
+        : '<div class="empty"><strong>No data under this OID</strong>Check the OID or the SNMP community.</div>';
+    }, 'Walking…').catch(fail);
+  });
+  $('#form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const old = editing ? ((DATA[$('#f-name').value] || {}).oids || {}) : {}, oids = { ...old };
+    OID_FIELDS.forEach(([k]) => { const v = $('#oid-' + k).value.trim(); if (v) oids[k] = { ...(old[k] || {}), oid: v, scale: $('#sc-' + k).value.trim() }; else delete oids[k]; });
+    const panel = $('#f-panel') ? $('#f-panel').value : undefined;
+    try { await api('/api/olts', { method: 'POST', body: { name: $('#f-name').value, ip: $('#f-ip').value, brand: $('#f-brand').value, port: $('#f-port').value, community: $('#f-comm').value, oids, ...(panel ? { panel } : {}) } });
+      closeModal('modal'); ok('OLT saved - polling…'); setTimeout(() => load().catch(fail), 4000); load(); } catch (err) { fail(err); }
+  });
+}
+poll(load, 20000);
+</script>
+{% endblock %}

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Customer routers{% endblock %}
+{% block header %}Customer routers{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="card-head"><h2>Devices from GenieACS</h2><span class="sub">TR-069: change PPPoE and WiFi from the office</span>
+    <div class="card-tools"><input class="input search" id="q" type="search" placeholder="MAC, serial or ID" aria-label="Search">
+      <button class="btn primary" id="go"><svg class="icon sm"><use href="#i-refresh"/></svg>Search</button>
+      {% if is_admin %}<button class="btn" id="cfg">ACS settings</button>{% endif %}</div></div>
+  <div id="table"></div>
+</section>
+
+<div id="dev-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="d-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="d-title">Router</h2>
+      <button class="icon-btn" data-close-modal aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <form id="d-form"><div class="modal-body form-stack" style="max-width:none">
+      <div id="d-info" class="muted small"></div>
+      <div class="label">PPPoE</div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label for="d-pu">Username</label><input class="input" id="d-pu" autocomplete="off" placeholder="leave empty to keep"></div>
+        <div class="field"><label for="d-pp">Password</label><input class="input" id="d-pp" autocomplete="new-password" placeholder="leave empty to keep"></div></div>
+      <div id="d-wifi"></div>
+      <div id="d-res"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" id="d-reboot">Reboot router</button>
+      {% if is_admin %}<button type="button" class="btn danger" id="d-reset">Factory reset</button>{% endif %}
+      <button type="button" class="btn" data-close-modal>Close</button><button class="btn primary" type="submit">Apply to router</button></div></form>
+  </div>
+</div>
+
+{% if is_admin %}
+<div id="cfg-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="c-title">
+  <div class="modal-box sm">
+    <div class="modal-head"><h2 id="c-title">GenieACS connection</h2></div>
+    <form id="c-form"><div class="modal-body form-stack" style="max-width:none">
+      <div class="field"><label for="c-url">NBI URL</label><input class="input" id="c-url" placeholder="http://10.100.200.200:7557"><span class="hint muted small">GenieACS NBI port (7557 by default), not the web UI port.</span></div>
+      <div class="field"><label for="c-user">Username <span class="muted small">(if the NBI needs one)</span></label><input class="input" id="c-user" autocomplete="off"></div>
+      <div class="field"><label for="c-pass">Password</label><input class="input" id="c-pass" type="password" autocomplete="new-password"><span class="hint muted small" id="c-hint"></span></div>
+    </div><div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save</button></div></form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+let CUR = null;
+const table = new DataTable($('#table'), [
+  { key: 'mac', label: 'MAC', render: d => `<code>${esc(d.mac || '—')}</code>` },
+  { key: 'serial', label: 'Serial', render: d => esc(d.serial || '—') },
+  { key: 'model', label: 'Model', render: d => esc((d.vendor + ' ' + d.model).trim() || '—') },
+  { key: 'pppoe', label: 'PPPoE user', render: d => esc(d.pppoe || '—') },
+  { key: 'ip', label: 'WAN IP', render: d => esc(d.ip || '—') },
+  { key: 'last_inform', label: 'Last contact', render: d => esc(d.last_inform ? new Date(d.last_inform).toLocaleString() : '—') },
+  { key: 'a', label: '', sortable: false, render: d => `<button class="btn sm" data-id="${esc(d.id)}">Configure</button>` },
+], { sortKey: 'last_inform', sortDir: -1, empty: '<strong>No devices</strong>A router appears here after it contacts GenieACS (TR-069 must point to your ACS).' });
+async function search() { try { table.set((await api('/api/acs/devices?q=' + encodeURIComponent($('#q').value.trim()))).rows); } catch (e) { fail(e); } }
+$('#go').addEventListener('click', e => busy(e.currentTarget, search, 'Searching…'));
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter') $('#go').click(); });
+
+$('#table').addEventListener('click', async e => {
+  const b = e.target.closest('[data-id]'); if (!b) return;
+  try {
+    const d = await api('/api/acs/device?id=' + encodeURIComponent(b.dataset.id)); CUR = d;
+    $('#d-title').textContent = (d.vendor + ' ' + d.model).trim() || 'Router';
+    $('#d-info').innerHTML = `MAC <code>${esc(d.mac || '—')}</code> · Serial ${esc(d.serial || '—')} · WAN IP ${esc(d.ip || '—')}`;
+    $('#d-pu').value = ''; $('#d-pp').value = ''; $('#d-pu').placeholder = d.pppoe ? 'now: ' + d.pppoe : 'no PPPoE settings found';
+    $('#d-pu').disabled = $('#d-pp').disabled = !d.paths.ppp_user;
+    $('#d-wifi').innerHTML = d.wifi.map((w, i) => `<div class="label">WiFi ${i + 1}</div><div class="form-grid" style="grid-template-columns:1fr 1fr">
+      <div class="field"><label for="w-n${i}">Name</label><input class="input" id="w-n${i}" maxlength="32" placeholder="now: ${esc(w.name)}"></div>
+      <div class="field"><label for="w-p${i}">Password (8-63)</label><input class="input" id="w-p${i}" autocomplete="new-password" ${w.pass ? '' : 'disabled'} placeholder="${w.pass ? 'leave empty to keep' : 'not changeable on this device'}"></div></div>`).join('') || '<p class="muted small">No WiFi settings found on this device.</p>';
+    $('#d-res').innerHTML = ''; openModal('dev-modal');
+  } catch (err) { fail(err); }
+});
+const result = r => $('#d-res').innerHTML = `<div class="notice ok">${r.status === 'done' ? 'Done. The router has the new settings.' : 'Saved. The router is offline right now and will apply it the next time it contacts the ACS.'}</div>`;
+$('#d-form').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter || $('#d-form [type=submit]'), async () => {
+  const wifi = CUR.wifi.map((w, i) => ({ ssid: w.ssid, name: $('#w-n' + i).value, pass: $('#w-p' + i).value })).filter(w => w.name || w.pass);
+  try { result(await api('/api/acs/apply', { method: 'POST', body: { id: CUR.id, ppp_user: $('#d-pu').value, ppp_pass: $('#d-pp').value, wifi } })); search(); }
+  catch (err) { $('#d-res').innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; }
+}, 'Applying…'); });
+$('#d-reboot').addEventListener('click', async ev => {
+  if (!await confirmDialog('Reboot this router now? The customer loses internet for about a minute.', { title: 'Reboot router', confirmText: 'Reboot' })) return;
+  busy(ev.currentTarget, async () => { try { result(await api('/api/acs/reboot', { method: 'POST', body: { id: CUR.id } })); } catch (err) { fail(err); } }, 'Sending…');
+});
+{% if is_admin %}
+$('#d-reset').addEventListener('click', async ev => {
+  if (!await confirmDialog('Factory reset erases ALL settings of this router (PPPoE, WiFi, passwords). Continue?', { title: 'Factory reset', confirmText: 'Erase and reset', danger: true })) return;
+  busy(ev.currentTarget, async () => { try { result(await api('/api/acs/factory_reset', { method: 'POST', body: { id: CUR.id } })); } catch (err) { fail(err); } }, 'Sending…');
+});
+$('#cfg').addEventListener('click', async () => { const c = await api('/api/acs/settings'); $('#c-url').value = c.url; $('#c-user').value = c.user; $('#c-pass').value = ''; $('#c-hint').textContent = c.has_password ? 'Saved. Leave empty to keep it.' : ''; openModal('cfg-modal'); });
+$('#c-form').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/acs/settings', { method: 'POST', body: { url: $('#c-url').value, user: $('#c-user').value, password: $('#c-pass').value } }); closeModal('cfg-modal'); ok('Saved'); search(); } catch (err) { fail(err); } });
+{% endif %}
+api('/api/acs/devices').then(r => table.set(r.rows)).catch(e => { table.set([]); $('#table').insertAdjacentHTML('afterbegin', `<div class="notice bad" style="margin:12px">${esc(e.message)}</div>`); });
+</script>
+{% endblock %}

@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Interfaces & traffic{% endblock %}
+{% block header %}Interfaces &amp; traffic{% endblock %}
+{% block content %}
+<div class="tiles">
+  <div class="tile"><div class="tile-label">Interfaces</div><div class="tile-value" id="s-total">—</div></div>
+  <div class="tile"><div class="tile-label">Link up</div><div class="tile-value up" id="s-up">—</div></div>
+  <div class="tile"><div class="tile-label">Link down</div><div class="tile-value" id="s-down">—</div></div>
+  <div class="tile"><div class="tile-label">Highest utilisation</div><div class="tile-value" id="s-util">—</div><div class="tile-foot" id="s-util-f">&nbsp;</div></div>
+</div>
+<div id="err" class="notice bad" style="margin-bottom:16px" hidden role="alert"></div>
+
+<section class="card">
+  <div class="card-head"><h2>Interfaces &amp; VLANs</h2><span class="sub" id="updated"></span>
+    <div class="card-tools">
+      <input class="input search" id="q" type="search" placeholder="Search interface or comment" aria-label="Search">
+      <select class="input" id="f-router" aria-label="Router"><option value="">All routers</option></select>
+      <select class="input" id="f-state" aria-label="State"><option value="">All states</option><option value="down">Link down</option><option value="up">Up</option><option value="disabled">Disabled</option></select>
+      {% if can_operate %}<button class="btn primary" id="refresh"><svg class="icon sm"><use href="#i-refresh"/></svg>Refresh now</button>{% endif %}
+    </div></div>
+  <div id="table"></div>
+</section>
+
+<div id="graph-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="g-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="g-title">Traffic</h2><span class="grow"></span>
+      <div class="seg" id="g-range"><button data-r="15m">15 min</button><button data-r="1h">1 hour</button><button data-r="6h">6 hours</button><button data-r="24h" class="on">24 hours</button><button data-r="7d">7 days</button><button data-r="30d">30 days</button></div>
+      <button class="icon-btn" data-close-modal aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="kv" id="g-stats" style="margin-bottom:12px"></div>
+      <div class="chart-box" style="height:340px;padding:0"><canvas id="g-chart"></canvas></div>
+      <p class="small muted" id="g-note" style="margin-top:8px"></p>
+    </div>
+  </div>
+</div>
+
+{% if can_operate %}
+<div id="torch-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="t-title">
+  <div class="modal-box" style="width:min(1100px,96vw)">
+    <div class="modal-head"><h2 id="t-title">Torch</h2><span class="grow"></span>
+      <button class="btn sm" id="t-pause">Pause</button>
+      <button class="icon-btn" data-close-modal aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body">
+      <div class="kv" id="t-stats" style="margin-bottom:12px"></div>
+      <div id="t-msg"></div>
+      <div id="t-table"></div>
+      <p class="small muted" style="margin-top:8px">A 3-second MikroTik torch sample, repeated every 5 seconds while this window is open. Remote hostname, country and latency are looked up for the busiest addresses.</p>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+const CAN_OPERATE = {{ 'true' if can_operate else 'false' }};
+let ALL = [], gChart = null, gCtx = { router: '', name: '', range: '24h' };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const stateBadge = r => r.state === 'warn' ? badge('warn', 'Up, no traffic yet') : statusBadge(r.state, r.status);
+
+const cols = [
+  { key: 'router', label: 'Router', sort: r => r.router, render: r => esc(r.router) },
+  { key: 'name', label: 'Interface', sort: r => r.name.toLowerCase(), render: r => `<strong>${esc(r.name)}</strong>${r.comment ? `<div class="small muted">${esc(r.comment)}</div>` : ''}${r.muted ? ' <span class="tag" title="Alerts for this interface are muted">muted</span>' : ''}` },
+  { key: 'type', label: 'Type', sort: r => r.type, render: r => esc(r.type), cls: 'dim' },
+  { key: 'speed', label: 'Speed', sort: r => r.speed, render: r => fmt.speed(r.speed), cls: 'num' },
+  { key: 'state', label: 'Status', sort: r => r.state, render: stateBadge },
+  { key: 'rx', label: 'Download', sort: r => r.rx_bps, render: r => fmt.bps(r.rx_bps), cls: 'num' },
+  { key: 'tx', label: 'Upload', sort: r => r.tx_bps, render: r => fmt.bps(r.tx_bps), cls: 'num' },
+  { key: 'util', label: 'Utilisation', sort: r => r.util, render: r => utilBar(r.util) },
+  { key: 'act', label: '', cls: 'actions', render: r => `<button class="btn sm" data-graph data-router="${esc(r.router)}" data-name="${esc(r.name)}">Graph</button>` +
+    (CAN_OPERATE && r.state !== 'down' ? ` <button class="btn sm" data-torch data-router="${esc(r.router)}" data-name="${esc(r.name)}">Torch</button>` : '') +
+    (CAN_OPERATE ? ` <button class="btn sm ghost" data-mute data-router="${esc(r.router)}" data-name="${esc(r.name)}" data-muted="${r.muted ? 1 : 0}" title="${r.muted ? 'Unmute alerts' : 'Mute alerts'}" aria-label="${r.muted ? 'Unmute alerts' : 'Mute alerts'}"><svg class="icon sm"><use href="#i-${r.muted ? 'bell' : 'bellmute'}"/></svg></button>` : '') },
+];
+const table = new DataTable($('#table'), cols, { sortKey: 'state', sortDir: -1, pageSize: 100, empty: '<strong>No interface data yet</strong>Data appears about 30 seconds after a router is added.',
+  rowClass: r => r.state === 'down' ? 'is-down' : r.state === 'warn' ? 'is-warn' : '' });
+
+function applyFilter() {
+  const q = $('#q').value.trim().toLowerCase(), rt = $('#f-router').value, st = $('#f-state').value;
+  table.set(ALL.filter(r => (!rt || r.router === rt) && (!st || (st === 'up' ? (r.state === 'up' || r.state === 'warn') : r.state === st)) &&
+    (!q || r.name.toLowerCase().includes(q) || (r.comment || '').toLowerCase().includes(q))));
+}
+
+async function load() {
+  const d = await api('/api/interfaces');
+  ALL = []; const errs = []; let upd = 0;
+  for (const [router, c] of Object.entries(d)) { c.rows.forEach(r => ALL.push({ ...r, router })); if (c.error) errs.push(`${router}: ${c.error}`); upd = Math.max(upd, c.updated || 0); }
+  const names = Object.keys(d), sel = $('#f-router'), cur = sel.value;
+  sel.innerHTML = '<option value="">All routers</option>' + names.map(n => `<option>${esc(n)}</option>`).join(''); sel.value = names.includes(cur) ? cur : '';
+  $('#s-total').textContent = fmt.num(ALL.length);
+  $('#s-up').textContent = fmt.num(ALL.filter(r => r.state === 'up' || r.state === 'warn').length);
+  const down = ALL.filter(r => r.state === 'down' && !r.muted).length;
+  const s = $('#s-down'); s.textContent = fmt.num(down); s.className = 'tile-value' + (down ? ' down' : '');
+  const top = ALL.filter(r => r.util !== null && r.util !== undefined).sort((a, b) => b.util - a.util)[0];
+  $('#s-util').textContent = top ? top.util.toFixed(1) + '%' : '—'; $('#s-util-f').textContent = top ? `${top.router} · ${top.name}` : ' ';
+  const e = $('#err'); e.hidden = !errs.length; e.textContent = errs.length ? 'Could not refresh: ' + errs.join(' | ') + '. Showing the last known values.' : '';
+  $('#updated').textContent = upd ? 'Updated ' + fmt.ago(upd) : '';
+  applyFilter();
+}
+['input', 'change'].forEach(ev => ['#q', '#f-router', '#f-state'].forEach(s => $(s).addEventListener(ev, applyFilter)));
+if (CAN_OPERATE) $('#refresh').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/interfaces/refresh', { method: 'POST' }); await new Promise(r => setTimeout(r, 3500)); await load(); }, 'Refreshing…').catch(fail));
+
+$('#table').addEventListener('click', async e => {
+  const g = e.target.closest('[data-graph]'), m = e.target.closest('[data-mute]'), tq = e.target.closest('[data-torch]');
+  if (g) return showGraph(g.dataset.router, g.dataset.name);
+  if (tq) return tStart(tq.dataset.router, tq.dataset.name);
+  if (m) {
+    try { await api('/api/interfaces/mute', { method: 'POST', body: { router: m.dataset.router, name: m.dataset.name, muted: m.dataset.muted !== '1' } });
+      ok(m.dataset.muted === '1' ? 'Alerts unmuted' : 'Alerts muted for this interface'); await load(); } catch (err) { fail(err); }
+  }
+});
+
+// ---------------------------------------------------------------- graph
+async function showGraph(router, name) { gCtx = { router, name, range: gCtx.range }; $('#g-title').textContent = `${name} · ${router}`; openModal('graph-modal'); await drawGraph(); }
+$('#g-range').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; gCtx.range = b.dataset.r; $$('#g-range button').forEach(x => x.classList.toggle('on', x === b)); drawGraph(); });
+$('#graph-modal').addEventListener('close', () => { if (gChart) { gChart.destroy(); gChart = null; } });
+
+async function drawGraph() {
+  let d;
+  try { d = await api(`/api/graph/${encodeURIComponent(gCtx.router)}/${encodeURIComponent(gCtx.name)}?range=${gCtx.range}`); } catch (err) { return fail(err); }
+  const pts = d.points, long = ['7d', '30d'].includes(gCtx.range);
+  const labels = pts.map(p => new Date(p.t * 1000).toLocaleString([], long ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' }));
+  const util = d.speed ? Math.max(d.stats.rx.cur, d.stats.tx.cur) / d.speed * 100 : null;
+  $('#g-stats').innerHTML = [['Download now', fmt.mbps(d.stats.rx.cur)], ['Download avg / peak', `${fmt.mbps(d.stats.rx.avg)} / ${fmt.mbps(d.stats.rx.max)}`], ['Upload now', fmt.mbps(d.stats.tx.cur)],
+    ['Upload avg / peak', `${fmt.mbps(d.stats.tx.avg)} / ${fmt.mbps(d.stats.tx.max)}`], ['Port speed', fmt.speed(d.speed)], ['Utilisation now', util === null ? '—' : util.toFixed(2) + '%']]
+    .map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('');
+  $('#g-note').textContent = pts.length ? `Each point is the average over ${d.bucket >= 3600 ? (d.bucket / 3600).toFixed(1) + ' h' : Math.round(d.bucket / 60) + ' min'}. Samples are stored once a minute and kept for 30 days.`
+    : 'No samples in this period yet. Data is collected once a minute while the interface is up.';
+  const ds = (label, key, color) => ({ label, data: pts.map(p => p[key]), borderColor: color, backgroundColor: color + '22', fill: true, tension: .25, pointRadius: pts.length < 3 ? 3 : 0, borderWidth: 1.8 });
+  const data = { labels, datasets: [ds('Download (Mbps)', 'rx', css('--up')), ds('Upload (Mbps)', 'tx', css('--info'))] };
+  if (gChart) gChart.destroy();
+  gChart = new Chart($('#g-chart'), { type: 'line', data, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { labels: { color: css('--ink-2'), boxWidth: 12 } } },
+    scales: { x: { ticks: { maxTicksLimit: 10, color: css('--ink-3') }, grid: { display: false } }, y: { beginAtZero: true, title: { display: true, text: 'Mbps', color: css('--ink-3') }, ticks: { color: css('--ink-3') }, grid: { color: css('--line-soft') } } } } });
+}
+
+
+// ---------------------------------------------------------------- torch
+let tCtx = null, tTimer = null, tPaused = false, tBusy = false, tFirst = true, tTotal = 1;
+const tTable = CAN_OPERATE ? new DataTable($('#t-table'), [
+  { key: 'ip', label: 'Remote address', sort: s => s.ip, render: s => `<code>${esc(s.ip)}</code>` },
+  { key: 'host', label: 'Hostname', sort: s => s.hostname, render: s => `<span title="${esc(s.hostname)}">${esc(s.hostname.length > 38 ? s.hostname.slice(0, 36) + '…' : s.hostname)}</span>` },
+  { key: 'country', label: 'Country', sort: s => s.country, render: s => esc(s.country) },
+  { key: 'proto', label: 'Proto / port', render: s => `<span class="tag">${esc(s.proto)}</span> <span class="small muted">${esc(s.ports)}</span>` },
+  { key: 'lat', label: 'Latency', render: s => esc(s.latency), cls: 'dim' },
+  { key: 'down', label: 'Download', sort: s => s.down_bps, render: s => fmt.bps(s.down_bps), cls: 'num' },
+  { key: 'up', label: 'Upload', sort: s => s.up_bps, render: s => fmt.bps(s.up_bps), cls: 'num' },
+  { key: 'total', label: 'Share', sort: s => s.total_bps, render: s => { const p = s.total_bps / tTotal * 100; return `<span class="bar"><i style="width:${Math.max(2, p)}%"></i></span> <span class="small">${p.toFixed(1)}%</span>`; } },
+], { sortKey: 'total', sortDir: -1, pageSize: 50, empty: '<strong>Torch returned no traffic in the last sample</strong>' }) : null;
+function tStop() { if (tTimer) clearInterval(tTimer); tTimer = null; }
+function tStart(router, name) {
+  tStop(); tCtx = { router, name }; tPaused = false; tFirst = true; $('#t-pause').textContent = 'Pause'; $('#t-msg').innerHTML = ''; $('#t-stats').innerHTML = '';
+  $('#t-title').textContent = `Torch · ${name} · ${router}`; tTable.set([]); openModal('torch-modal'); tTick(); tTimer = setInterval(tTick, 5000);
+}
+async function tTick() {
+  if (!tCtx || tPaused || tBusy || document.hidden) return;
+  tBusy = true;
+  try {
+    const d = await api(`/api/torch/${encodeURIComponent(tCtx.router)}?iface=${encodeURIComponent(tCtx.name)}${tFirst ? '&start=1' : ''}`);
+    tFirst = false; tTotal = Math.max(1, d.total_up_bps + d.total_down_bps); $('#t-msg').innerHTML = '';
+    $('#t-stats').innerHTML = [['Download', fmt.bps(d.total_down_bps)], ['Upload', fmt.bps(d.total_up_bps)], ['Remote addresses', fmt.num(d.sites.length)]]
+      .map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('');
+    tTable.set(d.sites);
+    if (!d.sites.length) $('#t-msg').innerHTML = `<div class="notice warn">Torch returned ${d.raw_items} flows in this 3 s sample${d.raw_items ? ', none usable. First ones: <code>' + d.sample.map(esc).join('</code>, <code>') + '</code>' : '. The router saw no IP traffic on this interface (torch only sees IPv4 traffic that the router itself handles, not traffic switched in hardware).'}</div>`;
+  } catch (err) {
+    $('#t-msg').innerHTML = `<div class="notice bad" role="alert">${esc(err.message)}${err.status === 502 && /permission|policy/i.test(err.message) ? '<br><span class="small">The router user needs the <code>test</code> policy to run torch.</span>' : ''}</div>`;
+    if (err.status === 404) tStop();
+  } finally { tBusy = false; }
+}
+if (CAN_OPERATE) {
+  $('#t-pause').addEventListener('click', e => { tPaused = !tPaused; e.currentTarget.textContent = tPaused ? 'Resume' : 'Pause'; });
+  $('#torch-modal').addEventListener('close', () => { tStop(); tCtx = null; });
+}
+
+poll(load, 15000);
+</script>
+{% endblock %}

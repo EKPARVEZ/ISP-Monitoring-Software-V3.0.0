@@ -1,0 +1,272 @@
+{% extends "base.html" %}
+{% block title %}Master panel{% endblock %}
+{% block header %}Master panel{% endblock %}
+{% block content %}
+<div class="tiles" style="margin-bottom:18px">
+  <div class="tile"><div class="tile-label">Total users</div><div class="tile-value" id="m-users">?</div><div class="tile-foot">Accounts in system</div></div>
+  <div class="tile"><div class="tile-label">{{ 'Admins / Masters' if is_master else 'Admins' }}</div><div class="tile-value info" id="m-admins">?</div><div class="tile-foot">{{ 'Full control accounts' if is_master else 'Admin accounts' }}</div></div>
+  <div class="tile"><div class="tile-label">Routers</div><div class="tile-value" id="m-routers">?</div><div class="tile-foot">Visible in system</div></div>
+  <div class="tile"><div class="tile-label">Panels</div><div class="tile-value" id="m-panels">{{ panels|length if is_master else (all_panels|length) }}</div><div class="tile-foot">{{ 'Isolated panels' if is_master else 'Controllable modules' }}</div></div>
+</div>
+
+{% if is_master %}
+<section class="card">
+  <div class="card-head">
+    <h2>Isolated panels</h2>
+    <span class="sub">Create a separate panel for each ISP / admin - every panel has its own users, routers, OLTs, hosts and data</span>
+    <div class="card-tools"><button class="btn primary" id="p-add"><svg class="icon sm"><use href="#i-plus"/></svg>Create panel</button></div>
+  </div>
+  <div class="card-body" style="padding-top:10px">
+    <div class="notice" style="background:var(--surface-2);border-color:var(--line);margin-bottom:14px">
+      <strong>Full isolation:</strong> an admin added to a panel can manage only that panel. Its routers, OLTs, hosts, users, settings, events, backups and dashboard never appear in any other panel. Use the panel switch at the top right to manage each panel as Master, or choose <em>All panels</em> for global view.
+    </div>
+    <div id="p-table"></div>
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Master control center</h2>
+    <span class="sub">Create users and decide exactly which panel and action each person gets</span>
+    <div class="card-tools"><button class="btn primary" id="m-add"><svg class="icon sm"><use href="#i-plus"/></svg>Add user / panel access</button></div>
+  </div>
+  <div class="card-body" style="padding-top:10px">
+    <div class="notice" style="background:var(--surface-2);border-color:var(--line);margin-bottom:14px">
+      <strong>How it works:</strong> assign each user to one isolated panel (or Master for all panels), choose role, select router scope, then tick panel access and action permissions. Master role always has full control. Changes apply immediately after save.
+    </div>
+    <div id="m-table"></div>
+  </div>
+</section>
+
+<div class="grid cols-2">
+  <section class="card">
+    <div class="card-head"><h2>Permission guide</h2></div>
+    <div class="card-body small muted">
+      <p><strong>Panels</strong> control what a user can open (Dashboard, PPPoE, Interfaces, Health, OLT, Hosts, Customer Torch, ACS, Backup, Events, Settings/Master).</p>
+      <p style="margin-top:8px"><strong>Actions</strong> control what they can do (refresh, disconnect PPPoE, torch, edit/link ONU, manage hosts/routers/OLTs/users/settings/backups).</p>
+      <p style="margin-top:8px"><strong>Router scope</strong> limits a non-admin user to selected routers only (PPPoE/interfaces/health/torch). Network-wide modules stay restricted unless allowed.</p>
+    </div>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Quick notes</h2></div>
+    <div class="card-body small muted">
+      <ul style="padding-left:18px;line-height:1.7">
+        <li>Create a panel first, then click <strong>Add admin</strong> on that panel to give one person full control of only that panel.</li>
+        <li>Use <strong>Viewer</strong> for read-only staff and <strong>Operator</strong> for NOC/support actions.</li>
+        <li>Only <strong>Master</strong> can create panels, see all panels, or assign someone to another panel.</li>
+        <li>Admin accounts cannot see Master accounts or Master panel unless explicitly granted.</li>
+        <li>Adding an OLT/router/host as a panel admin puts it only in that admin's panel.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+{% if is_master %}
+<!-- create panel modal -->
+<div id="p-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="p-title">
+  <div class="modal-box sm"><div class="modal-head"><h2 id="p-title">Create panel</h2></div>
+    <form id="p-form"><div class="modal-body form-stack" style="max-width:none">
+      <div class="field"><label for="p-name">Panel name</label><input class="input" id="p-name" required maxlength="48" placeholder="e.g. Dhaka ISP - Admin 1"></div>
+      <div class="field"><label for="p-id">Panel ID <span class="muted small">(optional)</span></label><input class="input mono" id="p-id" maxlength="48" placeholder="auto generated from the name"><span class="hint">Used internally to keep this panel's data separate.</span></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Create panel</button></div></form>
+  </div>
+</div>
+{% endif %}
+
+<!-- user modal (master panel) -->
+<div id="u-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="u-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="u-title">Add user</h2></div>
+    <form id="u-form"><div class="modal-body form-stack" style="max-width:none">
+      <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label for="u-name">Username</label><input class="input" id="u-name" required autocomplete="off"></div>
+        <div class="field"><label for="u-role">Role</label><select class="input" id="u-role"><option value="viewer">Viewer - read only</option><option value="operator">Operator - operate/torch/hosts</option><option value="admin">Admin - full access</option>{% if can_manage_master %}<option value="master">Master - full control</option>{% endif %}</select></div>
+      </div>
+      {% if is_master %}
+      <div class="field" id="u-panel-field"><label for="u-panel">Assigned panel</label>
+        <select class="input" id="u-panel"></select>
+        <span class="hint">Each user belongs to one isolated panel. Only Master accounts span all panels. Pick &ldquo;+ Create new isolated panel...&rdquo; to add a separate panel for this admin.</span>
+      </div>
+      {% endif %}
+      <div class="field"><label for="u-pass">Password</label><input class="input" id="u-pass" type="password" autocomplete="new-password" minlength="8"><span class="hint" id="u-pass-hint">At least 8 characters.</span></div>
+      <div class="field" id="u-routers-field"><label>Router access</label>
+        <label class="check" style="display:flex;gap:8px;align-items:center"><input type="radio" name="u-scope" value="all" checked>All routers (including future routers)</label>
+        <label class="check" style="display:flex;gap:8px;align-items:center"><input type="radio" name="u-scope" value="some">Only selected routers</label>
+        <div id="u-routers" class="form-stack" style="max-width:none;gap:6px;margin-left:24px"></div>
+        <span class="hint">Master always sees every router. For Admin/Operator/Viewer, select the routers they are allowed to see and work on.</span>
+      </div>
+      <div class="field" id="u-perms-field"><label>Panel access (master panel control)</label>
+        <div id="u-panels" class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px"></div>
+        <div class="label" style="margin-top:10px">Action permissions</div>
+        <div id="u-actions" class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px"></div>
+        <span class="hint">Master role always gets all panels and actions. To let an Admin see Master panel, tick "Master panel" permission for that admin user.</span>
+      </div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save user</button></div></form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ME = {{ me.name|tojson }};
+const IS_MASTER = {{ 'true' if is_master else 'false' }};
+const CAN_MANAGE_MASTER = {{ 'true' if can_manage_master else 'false' }};
+const ALL_PANELS = {{ all_panels|tojson }};
+const ALL_ACTIONS = {{ all_actions|tojson }};
+let PANELS = {{ panels|tojson }};
+const CURRENT_PANEL = {{ current_panel|tojson }};
+const PANEL_LABELS = {dashboard:'Dashboard',pppoe:'PPPoE',interfaces:'Interfaces',health:'Router health',olt:'OLT & ONU',hosts:'Host monitor',customer:'Customer torch',acs:'Customer routers (ACS)',backup:'MikroTik backup',events:'Events',settings:'Settings',master:'Master panel'};
+const ACTION_LABELS = {operate:'Refresh/operate',disconnect:'Disconnect PPPoE user',torch:'Run torch',edit_onu:'Edit/link ONU',manage_hosts:'Add/edit hosts',manage_routers:'Manage routers',manage_olts:'Manage OLTs',manage_users:'Manage users',manage_settings:'Manage settings',manage_backup:'Manage backups',assign_master:'Assign master role'};
+
+let USERS = [], ROUTER_NAMES = [], uEdit = null;
+const uTable = new DataTable($('#m-table'), [
+  { key: 'u', label: 'Username', render: u => `<strong>${esc(u.username)}</strong>${u.username === ME ? ' <span class="tag">you</span>' : ''}` },
+  { key: 'r', label: 'Role', render: u => badge(u.role === 'master' ? 'bad' : u.role === 'admin' ? 'info' : u.role === 'operator' ? 'up' : 'mute', u.role[0].toUpperCase() + u.role.slice(1)) },
+  { key: 'pn', label: 'Panel', render: u => u.role === 'master' ? '<span class="muted">All panels</span>' : `<span class="tag">${esc(panelName(u.panel))}</span>` },
+  { key: 'rt', label: 'Router scope', render: u => (u.role === 'admin' || u.role === 'master' || !(u.routers||[]).length) ? '<span class="muted">All routers</span>' : u.routers.map(r => `<span class="tag">${esc(r)}</span>`).join(' ') },
+  { key: 'p', label: 'Panel / action access', render: u => (u.role === 'master') ? '<span class="muted">All (master)</span>' : `<span class="small">${(u.perms?.panels||[]).length} panels, ${(u.perms?.actions||[]).length} actions</span><div class="small muted">${(u.perms?.panels||[]).slice(0,4).map(p=>esc(PANEL_LABELS[p]||p)).join(', ')}${(u.perms?.panels||[]).length>4?'…':''}</div>` },
+  { key: 'c', label: 'Created', render: u => esc(fmt.time(u.created)), cls: 'dim' },
+  { key: 'a', label: '', cls: 'actions', render: u => `<button class="btn sm" data-edit="${esc(u.username)}">Edit</button>${u.username === ME ? '' : ` <button class="btn sm danger" data-del="${esc(u.username)}">Delete</button>`}` },
+], { empty: '<strong>No users</strong>Create a user and assign panel permissions.' });
+
+let pTable = null;
+if (IS_MASTER) {
+  pTable = new DataTable($('#p-table'), [
+    { key: 'n', label: 'Panel', render: p => `<strong>${esc(p.name)}</strong> <span class="muted small mono">${esc(p.id)}</span>` },
+    { key: 'u', label: 'Users', render: p => esc(fmt.num(p.users)) },
+    { key: 'r', label: 'Routers', render: p => esc(fmt.num(p.routers)) },
+    { key: 'o', label: 'OLTs', render: p => esc(fmt.num(p.olts)) },
+    { key: 'h', label: 'Hosts', render: p => esc(fmt.num(p.hosts)) },
+    { key: 'a', label: '', cls: 'actions', render: p => `<button class="btn sm primary" data-admin="${esc(p.id)}">Add admin</button> <button class="btn sm" data-open="${esc(p.id)}">Manage</button> <button class="btn sm danger" data-pdel="${esc(p.id)}">Delete</button>` },
+  ], { empty: '<strong>No panels</strong>Create a panel to add an isolated admin.' });
+}
+
+function panelName(pid) {
+  if (!pid || pid === '*') return 'All panels';
+  const p = PANELS.find(x => x.id === pid);
+  return p ? p.name : pid;
+}
+function visibleUsers() {
+  // Master accounts are never listed to a non-master admin, even here.
+  return IS_MASTER ? USERS : USERS.filter(u => u.role !== 'master');
+}
+async function load() {
+  const calls = [api('/api/users'), api('/api/routers').then(r => Object.keys(r)).catch(()=>[])];
+  if (IS_MASTER) calls.push(api('/api/panels').catch(()=>[]));
+  const res = await Promise.all(calls);
+  USERS = res[0]; ROUTER_NAMES = res[1];
+  if (IS_MASTER) { PANELS = res[2] || []; pTable.set(PANELS); $('#m-panels').textContent = PANELS.length; }
+  const rows = visibleUsers();
+  uTable.set(rows);
+  $('#m-users').textContent = rows.length;
+  $('#m-admins').textContent = rows.filter(u => u.role === 'admin').length;
+  $('#m-routers').textContent = ROUTER_NAMES.length;
+}
+if (IS_MASTER) {
+  $('#p-add').addEventListener('click', () => { $('#p-name').value = ''; $('#p-id').value = ''; openModal('p-modal'); $('#p-name').focus(); });
+  $('#p-form').addEventListener('submit', async e => { e.preventDefault();
+    const name = $('#p-name').value.trim();
+    try { const r = await api('/api/panels', { method: 'POST', body: { name, id: $('#p-id').value.trim() } });
+      closeModal('p-modal'); ok('Panel created: ' + r.id); await load();
+      if ($('#u-modal').classList.contains('open')) { syncPanelField(r.id); return; }
+      if (await confirmDialog(`Create an admin who controls only "${name}"?`, { title: 'Add panel admin', confirmText: 'Add admin' })) openUser(null, r.id);
+    } catch (err) { fail(err); }
+  });
+  $('#p-modal').addEventListener('close', () => { if ($('#u-panel').value === '__new__') syncPanelField(); });
+  $('#p-table').addEventListener('click', async e => {
+    const ad = e.target.closest('[data-admin]'), op = e.target.closest('[data-open]'), de = e.target.closest('[data-pdel]');
+    if (ad) openUser(null, ad.dataset.admin);
+    if (op) { try { await api('/api/panel/select', { method: 'POST', body: { panel: op.dataset.open } }); location.reload(); } catch (err) { fail(err); } }
+    if (de && await confirmDialog(`Delete panel "${panelName(de.dataset.pdel)}"? It must be empty first (move or delete its users and devices).`, { title: 'Delete panel', confirmText: 'Delete', danger: true })) {
+      try { await api('/api/panels/' + encodeURIComponent(de.dataset.pdel), { method: 'DELETE' }); ok('Panel deleted'); await load(); } catch (err) { fail(err); }
+    }
+  });
+}
+function defaultPerms(role) {
+  const map = {
+    master: {panels: ALL_PANELS.slice(), actions: ALL_ACTIONS.slice()},
+    admin: {panels: ALL_PANELS.slice(), actions: ALL_ACTIONS.slice()},
+    operator: {panels:["dashboard","pppoe","interfaces","health","olt","hosts","customer","acs","events"], actions:["operate","disconnect","torch","edit_onu","manage_hosts"]},
+    viewer: {panels:["dashboard","pppoe","interfaces","health","olt","hosts","events"], actions:[]},
+  }; return map[role] || map.viewer;
+}
+function roleFromForm(){ return $('#u-role').value; }
+const syncRouterField = () => { const master = $('#u-role').value === 'master'; $('#u-routers-field').hidden = master; const some = document.querySelector('input[name=u-scope]:checked').value === 'some'; $$('.u-router').forEach(x => x.disabled = !some); $('#u-routers').style.opacity = some ? 1 : .5; };
+const syncPermsField = () => { $('#u-perms-field').hidden = ($('#u-role').value === 'master'); };
+function syncPanelField(chosen) {
+  if (!IS_MASTER) return;
+  const master = $('#u-role').value === 'master';
+  const field = $('#u-panel');
+  field.innerHTML = master
+    ? '<option value="*">All panels (master)</option>'
+    : PANELS.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.id)})</option>`).join('') + '<option value="__new__">+ Create new isolated panel...</option>';
+  const def = CURRENT_PANEL !== '*' ? CURRENT_PANEL : (PANELS[0] ? PANELS[0].id : '');
+  field.value = master ? '*' : ((chosen && chosen !== '*' && PANELS.some(p => p.id === chosen)) ? chosen : def);
+  field.disabled = master;
+}
+$('#u-panel').addEventListener('change', () => {
+  if ($('#u-panel').value === '__new__') { $('#p-name').value = ''; $('#p-id').value = ''; openModal('p-modal'); $('#p-name').focus(); }
+});
+function renderPerms(u) {
+  const role = roleFromForm();
+  const p = (u && u.perms && ($('#u-name').readOnly && u.role === role)) ? u.perms : defaultPerms(role);
+  const panels = (p.panels && p.panels.length) ? p.panels : defaultPerms(role).panels;
+  const actions = (p.actions || []);
+  const visiblePanels = ALL_PANELS.filter(k => k !== 'master' || CAN_MANAGE_MASTER);
+  const visibleActions = ALL_ACTIONS.filter(k => k !== 'assign_master' || CAN_MANAGE_MASTER);
+  $('#u-panels').innerHTML = visiblePanels.map(k => `<label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="u-panel" value="${esc(k)}" ${panels.includes(k)?'checked':''}>${esc(PANEL_LABELS[k]||k)}${k==='master' ? ' <span class="muted small">(master permission only)</span>' : ''}</label>`).join('');
+  $('#u-actions').innerHTML = visibleActions.map(k => `<label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="u-action" value="${esc(k)}" ${actions.includes(k)?'checked':''}>${esc(ACTION_LABELS[k]||k)}</label>`).join('');
+  syncPermsField();
+}
+$('#u-role').addEventListener('change', () => { syncRouterField(); syncPanelField(); renderPerms(); });
+$$('input[name=u-scope]').forEach(x => x.addEventListener('change', syncRouterField));
+function openUser(name, preselectPanel) {
+  uEdit = name; const u = USERS.find(x => x.username === name) || {};
+  document.querySelector(`input[name=u-scope][value=${(u.routers || []).length ? 'some' : 'all'}]`).checked = true;
+  $('#u-routers').innerHTML = ROUTER_NAMES.length ? ROUTER_NAMES.map(r => `<label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="u-router" value="${esc(r)}" ${(u.routers || []).includes(r) ? 'checked' : ''}>${esc(r)}</label>`).join('') : '<span class="muted small">No routers added yet.</span>';
+  $('#u-title').textContent = name ? 'Edit user / permissions' : 'Add user / panel access';
+  $('#u-name').value = name || ''; $('#u-name').readOnly = !!name; $('#u-role').value = u.role || (preselectPanel ? 'admin' : 'viewer');
+  if (!$('#u-role').value) $('#u-role').value = 'viewer';
+  $('#u-pass').value = '';
+  $('#u-pass').required = !name; $('#u-pass-hint').textContent = name ? 'Leave empty to keep the current password.' : 'At least 8 characters.';
+  renderPerms(u); syncRouterField(); syncPanelField(preselectPanel || u.panel); openModal('u-modal');
+}
+$('#m-add').addEventListener('click', () => openUser(null));
+$('#m-table').addEventListener('click', async e => {
+  const ed = e.target.closest('[data-edit]'), de = e.target.closest('[data-del]');
+  if (ed) openUser(ed.dataset.edit);
+  if (de && await confirmDialog(`Delete user ${de.dataset.del}? Its access will be revoked immediately.`, { title: 'Delete user', confirmText: 'Delete', danger: true })) { try { await api('/api/users/' + encodeURIComponent(de.dataset.del), { method: 'DELETE' }); ok('User deleted'); load(); } catch (err) { fail(err); } }
+});
+$('#u-form').addEventListener('submit', async e => { e.preventDefault();
+  const role = $('#u-role').value;
+  const some = document.querySelector('input[name=u-scope]:checked').value === 'some' && !['admin','master'].includes(role), routers = some ? $$('.u-router:checked').map(x => x.value) : [];
+  if (some && !routers.length) return fail(new Error('Tick at least one router, or choose "All routers"'));
+  const perms = (role === 'master')
+    ? { panels: ALL_PANELS.slice(), actions: ALL_ACTIONS.slice() }
+    : { panels: $$('.u-panel:checked').map(x=>x.value), actions: $$('.u-action:checked').map(x=>x.value) };
+  if (!perms.panels.length) perms.panels = ['dashboard'];
+  const btn = e.submitter;
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    if (IS_MASTER && role !== 'master' && PANELS.length && !PANELS.some(p => p.id === $('#u-panel').value))
+      return fail(new Error('Select an isolated panel for this user'));
+    if (uEdit) {
+      const b = { role, routers, perms };
+      if (IS_MASTER && role !== 'master') b.panel = $('#u-panel').value;
+      if ($('#u-pass').value) b.password = $('#u-pass').value;
+      await api('/api/users/' + encodeURIComponent(uEdit), { method: 'PUT', body: b });
+    } else {
+      const b = { username: $('#u-name').value, role, routers, perms, password: $('#u-pass').value };
+      if (IS_MASTER) b.panel = role === 'master' ? '*' : $('#u-panel').value;
+      await api('/api/users', { method: 'POST', body: b });
+    }
+    closeModal('u-modal'); ok('User saved'); await load();
+  } catch (err) { fail(err); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Save user'; } }
+});
+load().catch(fail);
+</script>
+{% endblock %}

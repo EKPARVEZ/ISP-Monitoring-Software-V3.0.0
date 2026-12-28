@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}PPPoE customers{% endblock %}
+{% block header %}PPPoE customers{% endblock %}
+{% block content %}
+<div class="tiles">
+  <div class="tile"><div class="tile-label">Accounts</div><div class="tile-value" id="s-total">—</div></div>
+  <div class="tile"><div class="tile-label">Online</div><div class="tile-value up" id="s-online">—</div></div>
+  <div class="tile"><div class="tile-label">Offline</div><div class="tile-value" id="s-offline">—</div></div>
+  <div class="tile"><div class="tile-label">Routers</div><div class="tile-value" id="s-routers">—</div><div class="tile-foot" id="s-routers-f">&nbsp;</div></div>
+</div>
+<div id="router-warn" class="notice bad" style="margin-bottom:16px" hidden role="alert"></div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Sessions</h2><span class="sub" id="updated"></span>
+    <div class="card-tools">
+      <input class="input search" id="q" type="search" placeholder="Search users" aria-label="Search">
+      <select class="input" id="f-status" aria-label="Status filter"><option value="">All statuses</option><option value="ONLINE">Online</option><option value="OFFLINE">Offline</option><option value="DISABLED">Disabled</option></select>
+      <select class="input" id="f-router" aria-label="Router filter"><option value="">All routers</option></select>
+      <a class="btn" href="/api/pppoe/export.csv"><svg class="icon sm"><use href="#i-download"/></svg>Export CSV</a>
+      {% if can_operate %}<button class="btn primary" id="refresh"><svg class="icon sm"><use href="#i-refresh"/></svg>Refresh now</button>{% endif %}
+    </div>
+  </div>
+  <div id="table"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CAN_OPERATE = {{ 'true' if can_operate else 'false' }};
+let ALL = [], META = {};
+const cols = [
+  { key: 'router', label: 'Router', sort: r => r.router, render: r => esc(r.router) },
+  { key: 'username', label: 'Username / customer', sort: r => r.username.toLowerCase(), render: r => `<strong>${esc(r.username)}</strong>${r.onu && r.onu.customer ? `<div class="small">${esc(r.onu.customer)}</div>` : ''}${r.comment ? `<div class="small muted">${esc(r.comment)}</div>` : ''}` },
+  { key: 'status', label: 'Status', sort: r => r.status, render: r => statusBadge(r.status) },
+  { key: 'address', label: 'IP address', sort: r => r.address, render: r => `<code>${esc(r.address)}</code>` },
+  { key: 'caller', label: 'MAC address', sort: r => r.caller_id, render: r => `<code>${esc(r.caller_id)}</code>` },
+  { key: 'profile', label: 'Profile', sort: r => r.profile, render: r => r.profile ? `<span class="tag">${esc(r.profile)}</span>` : '<span class="muted">—</span>' },
+  { key: 'onu', label: 'ONU', sort: r => r.onu ? r.onu.key : null, render: r => !r.onu ? '<span class="muted">—</span>' :
+    `<code>${esc(r.onu.key)}</code> ${r.onu.status === 'ONLINE' ? badge('up', 'ONU online') : r.onu.status === 'OFFLINE' ? badge('down', 'ONU offline') : ''}<div class="small muted">${esc(r.onu.olt)}${r.onu.rx !== null && r.onu.rx !== undefined ? ' · Rx ' + r.onu.rx.toFixed(1) + ' dBm' : ''}${r.onu.tx !== null && r.onu.tx !== undefined ? ' · Tx ' + r.onu.tx.toFixed(1) + ' dBm' : ''}${r.onu.dist ? ' · ' + r.onu.dist + ' m' : ''}${r.onu.mac ? '<br>' + esc(r.onu.mac) : ''}</div>` },
+  { key: 'uptime', label: 'Session uptime', render: r => esc(r.uptime || '—'), cls: 'dim' },
+];
+if (CAN_OPERATE) cols.push({ key: 'act', label: '', cls: 'actions', render: r => r.status === 'ONLINE'
+  ? `<a class="btn sm" href="/customer?router=${encodeURIComponent(r.router)}&user=${encodeURIComponent(r.username)}">Torch</a> <button class="btn sm danger" data-kick data-router="${esc(r.router)}" data-user="${esc(r.username)}">Disconnect</button>` : '' });
+
+const table = new DataTable($('#table'), cols, { sortKey: 'status', sortDir: -1, pageSize: 100, empty: '<strong>No PPPoE accounts found</strong>Add a router in Settings, or adjust the filters.',
+  rowClass: r => r.status === 'OFFLINE' ? 'is-down' : '' });
+
+function applyFilter() {
+  const q = $('#q').value.trim().toLowerCase(), st = $('#f-status').value, rt = $('#f-router').value;
+  table.set(ALL.filter(r => (!st || r.status === st) && (!rt || r.router === rt) &&
+    (!q || [r.username, r.address, r.caller_id, r.comment, r.profile, r.onu && r.onu.customer, r.onu && r.onu.key, r.onu && r.onu.mac].some(v => (v || '').toLowerCase().includes(q)))));
+}
+
+async function load() {
+  const d = await api('/api/pppoe');
+  ALL = d.rows; META = d.routers;
+  const names = Object.keys(d.routers), sel = $('#f-router'), cur = sel.value;
+  sel.innerHTML = '<option value="">All routers</option>' + names.map(n => `<option>${esc(n)}</option>`).join(''); sel.value = names.includes(cur) ? cur : '';
+  $('#s-total').textContent = fmt.num(ALL.length);
+  $('#s-online').textContent = fmt.num(ALL.filter(r => r.status === 'ONLINE').length);
+  $('#s-offline').textContent = fmt.num(ALL.filter(r => r.status === 'OFFLINE').length);
+  const down = names.filter(n => d.routers[n].reachable === false);
+  const partial = names.filter(n => d.routers[n].reachable && d.routers[n].pppoe_error);
+  $('#s-routers').textContent = `${names.length - down.length}/${names.length}`;
+  $('#s-routers-f').textContent = down.length ? `${down.length} unreachable` : 'all responding';
+  const w = $('#router-warn');
+  w.hidden = !down.length && !partial.length;
+  w.innerHTML = down.map(n => `<strong>${esc(n)}</strong> is unreachable (${esc(d.routers[n].error || 'no response')}). Showing the last known data.`).concat(partial.map(n => `<strong>${esc(n)}</strong> is reachable but its PPPoE users could not be read: ${esc(d.routers[n].pppoe_error)}`)).join('<br>');
+  $('#updated').textContent = d.updated ? 'Updated ' + fmt.ago(d.updated) : '';
+  applyFilter();
+}
+
+['input', 'change'].forEach(ev => { $('#q').addEventListener(ev, applyFilter); $('#f-status').addEventListener(ev, applyFilter); $('#f-router').addEventListener(ev, applyFilter); });
+
+$('#table').addEventListener('click', async e => {
+  const b = e.target.closest('[data-kick]'); if (!b) return;
+  if (!await confirmDialog(`Disconnect ${b.dataset.user} from ${b.dataset.router}?\nThe customer's router will redial automatically.`, { title: 'Disconnect session', confirmText: 'Disconnect', danger: true })) return;
+  try { await api('/api/pppoe/disconnect', { method: 'POST', body: { router: b.dataset.router, username: b.dataset.user } }); ok('Session disconnected'); setTimeout(() => load().catch(fail), 2500); }
+  catch (err) { fail(err); }
+});
+
+if (CAN_OPERATE) $('#refresh').addEventListener('click', e => busy(e.currentTarget, async () => {
+  await api('/api/pppoe/refresh', { method: 'POST' }); await new Promise(r => setTimeout(r, 3500)); await load();
+}, 'Refreshing…').catch(fail));
+
+const p = poll(load, 20000);
+</script>
+{% endblock %}

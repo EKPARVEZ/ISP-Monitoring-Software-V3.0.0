@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Events{% endblock %}
+{% block header %}Events{% endblock %}
+{% block content %}
+<div class="tiles">
+  <div class="tile"><div class="tile-label">Critical in last 24 h</div><div class="tile-value" id="s-crit">—</div></div>
+  <div class="tile"><div class="tile-label">Telegram delivered</div><div class="tile-value up" id="s-sent">—</div><div class="tile-foot">since the service started</div></div>
+  <div class="tile"><div class="tile-label">Telegram failed</div><div class="tile-value" id="s-failed">—</div><div class="tile-foot" id="s-err">&nbsp;</div></div>
+</div>
+<section class="card">
+  <div class="card-head"><h2>Event log</h2><span class="sub">Every outage and recovery, whether or not it was sent to Telegram.</span>
+    <div class="card-tools">
+      <select class="input" id="f-cat" aria-label="Category"><option value="">All categories</option><option value="pppoe">PPPoE</option><option value="iface">Interfaces</option><option value="router">Routers</option><option value="olt">OLT</option><option value="host">Hosts</option><option value="attack">Attacks</option><option value="health">Router health</option><option value="backup">Backup</option><option value="system">System</option></select>
+      <select class="input" id="f-level" aria-label="Severity"><option value="">All severities</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="ok">Recovered</option><option value="info">Info</option></select>
+      <select class="input" id="f-limit" aria-label="Rows"><option>50</option><option>100</option><option>250</option><option>500</option></select>
+    </div></div>
+  <div id="table"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const LV = { critical: ['down', 'Critical'], warning: ['warn', 'Warning'], ok: ['up', 'Recovered'], info: ['info', 'Info'] };
+const CAT = { pppoe: 'PPPoE', iface: 'Interface', router: 'Router', olt: 'OLT', host: 'Host', attack: 'Attack', health: 'Router health', backup: 'Backup', system: 'System' };
+const table = new DataTable($('#table'), [
+  { key: 'ts', label: 'Time', sort: e => e.ts, render: e => `<span title="${esc(fmt.time(e.ts))}">${esc(fmt.time(e.ts))}</span>`, cls: 'dim' },
+  { key: 'level', label: 'Severity', sort: e => e.level, render: e => badge(...(LV[e.level] || ['mute', e.level])) },
+  { key: 'cat', label: 'Area', sort: e => e.category, render: e => esc(CAT[e.category] || e.category) },
+  { key: 'title', label: 'Event', sort: e => e.title, render: e => `<strong>${esc(e.title)}</strong><div class="small muted" style="white-space:pre-line">${esc(e.message)}</div>` },
+  { key: 'tg', label: 'Telegram', render: e => e.delivered === 1 ? badge('up', 'Sent') : e.delivered === 0 ? `<span title="${esc(e.error)}">${badge('down', 'Failed')}</span>` : e.error ? `<span class="small muted" title="${esc(e.error)}">Not sent</span>` : badge('mute', 'Queued') },
+], { pageSize: 100, empty: '<strong>No events match</strong>New outages and recoveries will appear here.' });
+
+async function load() {
+  const q = new URLSearchParams({ limit: $('#f-limit').value, category: $('#f-cat').value, level: $('#f-level').value });
+  const r = await api('/api/events?' + q);
+  table.set(r.rows);
+  const d = await api('/api/events?limit=500&level=critical'), cut = Date.now() / 1000 - 86400;
+  const c = d.rows.filter(x => x.ts >= cut).length, el = $('#s-crit'); el.textContent = c; el.className = 'tile-value' + (c ? ' down' : '');
+  $('#s-sent').textContent = fmt.num(r.stats.sent); const f = $('#s-failed'); f.textContent = fmt.num(r.stats.failed); f.className = 'tile-value' + (r.stats.failed ? ' warn' : '');
+  $('#s-err').textContent = r.stats.last_error ? r.stats.last_error.slice(0, 60) : ' ';
+}
+['f-cat', 'f-level', 'f-limit'].forEach(id => document.getElementById(id).addEventListener('change', () => load().catch(fail)));
+poll(load, 15000);
+</script>
+{% endblock %}

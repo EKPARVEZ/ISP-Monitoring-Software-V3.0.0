@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Initial master setup{% endblock %}
+{% block header %}Initial master setup{% endblock %}
+{% block content %}
+<section class="card" style="max-width:720px">
+  <div class="card-head">
+    <h2>Create the first Master user</h2>
+    <span class="sub">One-time setup · hidden from the admin sidebar</span>
+  </div>
+  <div class="card-body form-stack" style="max-width:none">
+    <div class="notice">This page is available only while the system has <strong>no master account</strong>.
+      After you create the master, admin users will never see this page or the Master panel unless the master grants access.</div>
+    <form id="s-form" class="form-stack" style="max-width:none">
+      <div class="field"><label for="s-name">Master username</label><input class="input" id="s-name" required autocomplete="off" minlength="3" maxlength="32"></div>
+      <div class="field"><label for="s-pass">Master password</label><input class="input" id="s-pass" type="password" required autocomplete="new-password" minlength="8"></div>
+      <div class="field"><span class="hint">At least 8 characters, not a common password. Use a strong unique password.</span></div>
+      <div><button class="btn primary" type="submit">Create master user</button></div>
+    </form>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+$('#s-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.submitter;
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Creating...'; }
+    await api('/api/setup-master', { method: 'POST', body: { username: $('#s-name').value, password: $('#s-pass').value } });
+    ok('Master user created. Sign in with it to use the Master panel.');
+    setTimeout(() => location.href = '{{ url_for("logout") }}', 900);
+  } catch (err) { fail(err); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Create master user'; } }
+});
+</script>
+{% endblock %}

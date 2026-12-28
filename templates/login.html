@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · {{ brand_name }}</title>
+<script>try{var t=localStorage.getItem('ispmon-theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+{% set favicon = brand_logo or "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b7f86'/%3E%3Cpath d='M7 20a9 9 0 0 1 18 0M11 20a5 5 0 0 1 10 0' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='23' r='2' fill='white'/%3E%3C/svg%3E" %}
+<link rel="icon" href="{{ favicon }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+{% include "_icons.html" %}
+<div class="auth">
+  <section class="auth-art">
+    <div class="brand" style="border:0;padding:0">
+      <div class="brand-mark">{% if brand_logo %}<img class="brand-logo" src="{{ brand_logo }}" alt="{{ brand_name }} logo">{% else %}<svg class="icon"><use href="#i-wifi"/></svg>{% endif %}</div>
+      <div><div class="brand-title">{{ brand_name }}</div><div class="brand-sub">v{{ app_version }}</div></div>
+    </div>
+    <div>
+      <h2>See which customers, links and devices are down before they call.</h2>
+      <p>PPPoE sessions, MikroTik interfaces, OLT PON ports and hosts in one console, with Telegram alerts.</p>
+    </div>
+    <svg class="topo" viewBox="0 0 520 360" fill="none" stroke="#3cb6bd" stroke-width="1.4" aria-hidden="true">
+      <circle cx="260" cy="70" r="9" fill="#0b7f86"/><circle cx="120" cy="190" r="7"/><circle cx="260" cy="200" r="7"/><circle cx="400" cy="190" r="7"/>
+      <circle cx="60" cy="300" r="5"/><circle cx="170" cy="310" r="5"/><circle cx="230" cy="310" r="5"/><circle cx="300" cy="310" r="5"/><circle cx="360" cy="305" r="5"/><circle cx="450" cy="300" r="5"/>
+      <path d="M260 79V193M254 76L124 184M266 76L396 184M116 196L62 295M124 196L168 305M256 207L231 305M264 207L298 305M396 196L362 300M404 196L448 295"/>
+    </svg>
+  </section>
+  <section class="auth-form">
+    <h1>Sign in to {{ brand_name }}</h1>
+    <p class="muted">Use your monitoring account.</p>
+    {% with msgs = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in msgs %}<div class="notice bad" style="margin-top:16px" role="alert">{{ msg }}</div>{% endfor %}
+    {% endwith %}
+    <form method="post" autocomplete="on">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field"><label for="u">Username</label><input class="input" id="u" name="username" required autofocus autocomplete="username"></div>
+      <div class="field"><label for="p">Password</label><input class="input" id="p" name="password" type="password" required autocomplete="current-password"></div>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+  </section>
+</div>
+</body>
+</html>

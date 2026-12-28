@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Host monitor{% endblock %}
+{% block header %}Host monitor{% endblock %}
+{% block content %}
+<div class="tiles">
+  <div class="tile"><div class="tile-label">Monitored</div><div class="tile-value" id="s-total">—</div></div>
+  <div class="tile"><div class="tile-label">Reachable</div><div class="tile-value up" id="s-up">—</div></div>
+  <div class="tile"><div class="tile-label">Unreachable</div><div class="tile-value" id="s-down">—</div></div>
+  <div class="tile"><div class="tile-label">Average latency</div><div class="tile-value" id="s-lat">—</div></div>
+</div>
+<section class="card">
+  <div class="card-head"><h2>Hosts</h2><span class="sub">Checked every 30 s · alert after 2 failed checks</span>
+    <div class="card-tools"><input class="input search" id="q" type="search" placeholder="Search name or address" aria-label="Search">
+      {% if can_operate %}<button class="btn" id="check"><svg class="icon sm"><use href="#i-refresh"/></svg>Check now</button>
+      <button class="btn primary" id="add"><svg class="icon sm"><use href="#i-plus"/></svg>Add host</button>{% endif %}</div></div>
+  <div id="table"></div>
+</section>
+
+{% if can_operate %}
+<div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="modal-box sm">
+    <div class="modal-head"><h2 id="m-title">Add host</h2></div>
+    <form id="form"><div class="modal-body form-stack" style="max-width:none">
+      {% if is_master and panels %}<div class="field"><label for="f-panel">Panel</label><select class="input" id="f-panel"></select><span class="hint">The host will be visible only in the selected panel.</span></div>{% endif %}
+      <div class="field"><label for="f-name">Name</label><input class="input" id="f-name" required maxlength="48" placeholder="e.g. Google DNS"></div>
+      <div class="field"><label for="f-ip">IP address or hostname</label><input class="input" id="f-ip" required placeholder="8.8.8.8"></div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr">
+        <div class="field"><label for="f-type">Check type</label><select class="input" id="f-type"><option value="icmp">Ping (ICMP)</option><option value="tcp">TCP port</option></select></div>
+        <div class="field"><label for="f-port">Port</label><input class="input" id="f-port" type="number" min="1" max="65535" placeholder="443" disabled></div>
+      </div>
+      <div class="field"><label>Ping from</label><div id="f-vias" class="check-list"></div>
+        <span class="hint muted small">Tick one or more. Each MikroTik pings the host through its own API connection, so you can compare latency from every router. TCP checks always run from this server.</span></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save host</button></div></form>
+  </div>
+</div>
+{% endif %}
+
+<div id="hist-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="h-title">
+  <div class="modal-box">
+    <div class="modal-head"><h2 id="h-title">Latency</h2><span class="grow"></span>
+      <div class="seg" id="h-range"><button data-h="6">6 h</button><button data-h="24" class="on">24 h</button><button data-h="168">7 d</button></div>
+      <button class="icon-btn" data-close-modal aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="modal-body"><div id="h-stats" style="margin-bottom:12px;overflow-x:auto"></div><div class="chart-box" style="height:300px;padding:0"><canvas id="h-chart"></canvas></div></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+const CAN_OPERATE = {{ 'true' if can_operate else 'false' }};
+let ALL = [], hChart = null, hCtx = { id: '', name: '', hours: 24 };
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const srcList = h => (h.sources || []).map(x => `<div class="small" style="white-space:nowrap" title="${esc(x.error || '')}"><span class="dim">${esc(x.label)}</span> ` + (x.error ? '<span class="down">unreachable</span>' : x.status === 'OFFLINE' ? '<span class="down">down</span>' : x.status === 'ONLINE' ? `<strong>${fmt.ms(x.latency)}</strong>` : '—') + (x.loss ? ` <span class="dim">· ${x.loss}% loss</span>` : '') + '</div>').join('');
+const COLORS = ['#2563eb', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0891b2'];
+const target = h => esc(h.ip) + (h.type === 'tcp' ? ':' + esc(h.port) : '');
+
+const cols = [
+  { key: 'name', label: 'Name', sort: h => h.name.toLowerCase(), render: h => `<strong>${esc(h.name)}</strong>` },
+  { key: 'ip', label: 'Target', sort: h => h.ip, render: h => `<code>${target(h)}</code> <span class="tag">${h.type === 'tcp' ? 'TCP' : 'ICMP'}</span>` },
+  { key: 'status', label: 'Status', sort: h => h.status, render: h => h.error ? badge('warn', 'Router unreachable') + `<div class="small muted">${esc(h.error)}</div>` : statusBadge(h.status) },
+  { key: 'src', label: 'From', render: h => srcList(h) },
+  { key: 'lat', label: 'Latency', sort: h => h.latency, render: h => fmt.ms(h.latency), cls: 'num' },
+  { key: 'loss', label: 'Loss (last 30 min)', sort: h => h.loss, render: h => h.loss === null ? '—' : h.loss + '%', cls: 'num' },
+  { key: 'spark', label: 'Trend', render: h => sparkline(h.spark) },
+  { key: 'since', label: 'In this state', sort: h => h.since, render: h => h.since ? fmt.ago(h.since).replace(' ago', '') : '—', cls: 'dim' },
+  { key: 'act', label: '', cls: 'actions', render: h => `<button class="btn sm" data-hist="${esc(h.id)}" data-name="${esc(h.name)}">History</button>` + (CAN_OPERATE ?
+    ` <button class="btn sm ghost" data-toggle="${esc(h.id)}" data-en="${h.enabled ? 1 : 0}" aria-label="${h.enabled ? 'Pause' : 'Resume'} monitoring" title="${h.enabled ? 'Pause' : 'Resume'}"><svg class="icon sm"><use href="#i-${h.enabled ? 'pause' : 'play'}"/></svg></button>` +
+    ` <button class="btn sm ghost" data-edit="${esc(h.id)}" aria-label="Edit" title="Edit"><svg class="icon sm"><use href="#i-edit"/></svg></button>` +
+    ` <button class="btn sm ghost" data-del="${esc(h.id)}" data-name="${esc(h.name)}" aria-label="Delete" title="Delete"><svg class="icon sm"><use href="#i-trash"/></svg></button>` : '') },
+];
+const table = new DataTable($('#table'), cols, { sortKey: 'status', sortDir: -1, empty: '<strong>No hosts yet</strong>Add a gateway, server or upstream to watch it.', rowClass: h => h.status === 'OFFLINE' ? 'is-down' : '' });
+
+function applyFilter() { const q = $('#q').value.trim().toLowerCase(); table.set(ALL.filter(h => !q || h.name.toLowerCase().includes(q) || h.ip.toLowerCase().includes(q))); }
+$('#q').addEventListener('input', applyFilter);
+
+async function load() {
+  ALL = await api('/api/hosts');
+  const on = ALL.filter(h => h.status === 'ONLINE'), off = ALL.filter(h => h.status === 'OFFLINE'), lat = on.filter(h => h.latency !== null).map(h => h.latency);
+  $('#s-total').textContent = ALL.length; $('#s-up').textContent = on.length;
+  const d = $('#s-down'); d.textContent = off.length; d.className = 'tile-value' + (off.length ? ' down' : '');
+  $('#s-lat').textContent = lat.length ? (lat.reduce((a, b) => a + b, 0) / lat.length).toFixed(1) + ' ms' : '—';
+  applyFilter();
+}
+
+if (CAN_OPERATE) {
+  let editId = null;
+  const syncPort = () => { const tcp = $('#f-type').value === 'tcp'; $$('#f-vias input').forEach(x => { x.disabled = tcp; if (tcp) x.checked = x.value === ''; }); $('#f-port').disabled = !tcp; $('#f-port').required = tcp; if (!tcp) $('#f-port').value = ''; };
+  $('#f-type').addEventListener('change', syncPort);
+  const viaBox = (v, label) => `<label class="check"><input type="checkbox" value="${esc(v)}"> ${esc(label)}</label>`;
+  $('#f-vias').innerHTML = viaBox('', 'This server');
+  api('/api/routers').then(R => { $('#f-vias').insertAdjacentHTML('beforeend', Object.keys(R).sort().map(n => viaBox(n, n)).join('')); }).catch(() => {});
+  const setVias = list => $$('#f-vias input').forEach(x => { x.checked = list.includes(x.value); });
+  const getVias = () => $$('#f-vias input:checked').map(x => x.value);
+  const open = id => {
+    editId = id; const h = ALL.find(x => x.id === id) || {};
+    $('#m-title').textContent = id ? 'Edit host' : 'Add host';
+    $('#f-name').value = h.name || ''; $('#f-ip').value = h.ip || ''; $('#f-type').value = h.type || 'icmp'; syncPort(); $('#f-port').value = h.port || ''; setVias(h.vias && h.vias.length ? h.vias : ['']);
+    if ($('#f-panel')) { const ps = {{ panels|tojson }}; $('#f-panel').innerHTML = ps.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join(''); $('#f-panel').value = h.panel || ({{ current_panel|tojson }} !== '*' ? {{ current_panel|tojson }} : (ps[0] ? ps[0].id : '')); }
+    openModal('modal'); $('#f-name').focus();
+  };
+  $('#add').addEventListener('click', () => open(null));
+  $('#check').addEventListener('click', e => busy(e.currentTarget, async () => { await api('/api/hosts/ping', { method: 'POST' }); await new Promise(r => setTimeout(r, 3500)); await load(); }, 'Checking…').catch(fail));
+  $('#form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = { name: $('#f-name').value, ip: $('#f-ip').value, type: $('#f-type').value, port: $('#f-port').value, vias: getVias().length ? getVias() : [''] };
+    if (!editId && $('#f-panel')) body.panel = $('#f-panel').value;
+    try { editId ? await api('/api/hosts/' + encodeURIComponent(editId), { method: 'PUT', body }) : await api('/api/hosts/add', { method: 'POST', body });
+      closeModal('modal'); ok('Host saved'); setTimeout(() => load().catch(fail), 2500); load(); } catch (err) { fail(err); }
+  });
+  $('#table').addEventListener('click', async e => {
+    const ed = e.target.closest('[data-edit]'), de = e.target.closest('[data-del]'), tg = e.target.closest('[data-toggle]');
+    if (ed) open(ed.dataset.edit);
+    if (tg) { try { await api('/api/hosts/' + encodeURIComponent(tg.dataset.toggle), { method: 'PUT', body: { enabled: tg.dataset.en !== '1' } }); load(); } catch (err) { fail(err); } }
+    if (de && await confirmDialog(`Stop monitoring ${de.dataset.name}?`, { title: 'Remove host', confirmText: 'Remove', danger: true })) {
+      try { await api('/api/hosts/remove', { method: 'POST', body: { id: de.dataset.del } }); ok('Host removed'); load(); } catch (err) { fail(err); }
+    }
+  });
+}
+
+$('#table').addEventListener('click', e => { const b = e.target.closest('[data-hist]'); if (b) { hCtx = { id: b.dataset.hist, name: b.dataset.name, hours: hCtx.hours }; $('#h-title').textContent = 'Latency · ' + b.dataset.name; openModal('hist-modal'); drawHist(); } });
+$('#h-range').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; hCtx.hours = +b.dataset.h; $$('#h-range button').forEach(x => x.classList.toggle('on', x === b)); drawHist(); });
+$('#hist-modal').addEventListener('close', () => { if (hChart) { hChart.destroy(); hChart = null; } });
+async function drawHist() {
+  let d; try { d = await api(`/api/hosts/${encodeURIComponent(hCtx.id)}/history?hours=${hCtx.hours}`); } catch (err) { return fail(err); }
+  const when = t => t ? new Date(t * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  $('#h-stats').innerHTML = '<table class="data"><thead><tr><th>From</th><th class="num">Avg</th><th class="num">Best</th><th class="num">Worst</th><th>Worst at</th><th class="num">Spikes</th><th>Last spike</th><th class="num">Availability</th></tr></thead><tbody>' +
+    d.series.map((x, i) => `<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${COLORS[i % COLORS.length]};margin-right:6px"></span><strong>${esc(x.label)}</strong></td><td class="num">${fmt.ms(x.avg)}</td><td class="num">${fmt.ms(x.min)}</td><td class="num">${fmt.ms(x.max)}</td><td class="dim">${when(x.worst_at)}</td><td class="num">${x.high_count}</td><td class="dim">${when(x.high_last)}</td><td class="num">${x.uptime_pct === null ? '—' : x.uptime_pct + '%'}</td></tr>`).join('') + '</tbody></table>';
+  const ts = [...new Set(d.series.flatMap(x => x.points.map(p => p.t)))].sort((a, b) => a - b);
+  const labels = ts.map(t => new Date(t * 1000).toLocaleString([], hCtx.hours > 24 ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' }));
+  const datasets = d.series.map((x, i) => { const m = new Map(x.points.map(p => [p.t, p.ms])); const c = COLORS[i % COLORS.length];
+    return { label: x.label, data: ts.map(t => m.has(t) ? m.get(t) : null), borderColor: c, backgroundColor: c + '22', spanGaps: false, tension: .2, pointRadius: 0, borderWidth: 1.6 }; });
+  if (hChart) hChart.destroy();
+  hChart = new Chart($('#h-chart'), { type: 'line', data: { labels, datasets },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: datasets.length > 1, labels: { color: css('--ink-3') } } }, scales: { x: { ticks: { maxTicksLimit: 8, color: css('--ink-3') }, grid: { display: false } }, y: { beginAtZero: true, title: { display: true, text: 'ms', color: css('--ink-3') }, ticks: { color: css('--ink-3') }, grid: { color: css('--line-soft') } } } } });
+}
+poll(load, 10000);
+</script>
+{% endblock %}

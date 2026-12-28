@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"{% if is_master %} data-panel="{{ current_panel }}"{% endif %}>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<title>{% block title %}Dashboard{% endblock %} · {{ brand_name }}</title>
+{% set favicon = brand_logo or "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b7f86'/%3E%3Cpath d='M7 20a9 9 0 0 1 18 0M11 20a5 5 0 0 1 10 0' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='23' r='2' fill='white'/%3E%3C/svg%3E" %}
+<link rel="icon" href="{{ favicon }}">
+<script>try{var t=localStorage.getItem('ispmon-theme');if(t)document.documentElement.dataset.theme=t;else if(matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark';}catch(e){}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+{% include "_icons.html" %}
+<div class="layout">
+  <aside class="sidebar" aria-label="Main navigation">
+    <div class="brand">
+      <div class="brand-mark">{% if brand_logo %}<img class="brand-logo" src="{{ brand_logo }}" alt="{{ brand_name }} logo">{% else %}<svg class="icon"><use href="#i-wifi"/></svg>{% endif %}</div>
+      <div><div class="brand-title">{{ brand_name }}</div><div class="brand-sub">v{{ app_version }}</div></div>
+    </div>
+    <nav class="nav">
+      {% macro item(ep, icon, label, panel, extra='') %}
+      {# Router-limited users: hide global panels. Router-scoped panels still show and data is filtered. #}
+      {% set show = (panel == 'account') or (can_panel(panel) and (panel not in ['olt','hosts','events','backup','acs','settings'] or not scoped)) %}
+      {% if show %}
+      <a href="{{ url_for(ep) }}" class="nav-item {% if request.endpoint == ep %}active{% endif %}"><svg class="icon"><use href="#i-{{ icon }}"/></svg>{{ label }}{{ extra|safe }}</a>
+      {% endif %}
+      {% endmacro %}
+      <div class="nav-group">Overview</div>
+      {{ item('dashboard', 'grid', 'Dashboard', 'dashboard') }}
+      {% if not scoped %}{{ item('page_events', 'bell', 'Events', 'events', '<span class="count" id="nav-events-count" hidden></span>') }}{% endif %}
+      <div class="nav-group">Network</div>
+      {{ item('page_pppoe', 'users', 'PPPoE customers', 'pppoe') }}
+      {{ item('page_interfaces', 'activity', 'Interfaces & traffic', 'interfaces') }}
+      {{ item('page_health', 'cpu', 'Router health & SFP', 'health') }}
+      {% if not scoped %}{{ item('page_olt', 'olt', 'OLT & ONU', 'olt') }}
+      {{ item('page_hosts', 'server', 'Host monitor', 'hosts') }}{% endif %}
+      {% if can_panel('customer') %}
+      <div class="nav-group">Support</div>
+      {{ item('page_customer', 'search', 'Customer torch', 'customer') }}
+      {% endif %}
+      <div class="nav-group">System</div>
+      {% if can_panel('acs') and not scoped %}{{ item('page_acs', 'refresh', 'Customer routers', 'acs') }}{% endif %}
+      {% if can_panel('backup') and not scoped %}{{ item('page_backup', 'download', 'MikroTik backup', 'backup') }}{% endif %}
+      {% if can_panel('master') %}{{ item('page_master', 'shield', 'Master panel', 'master') }}{% endif %}
+      {% if can_panel('settings') %}{{ item('page_settings', 'settings', 'Settings', 'settings') }}{% endif %}
+      {{ item('page_account', 'user', 'My account', 'account') }}
+    </nav>
+    <div class="sidebar-foot">Signed in as <strong style="color:#fff">{{ me.name }}</strong> ({{ me.role }})</div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menu-toggle" aria-label="Open menu"><svg class="icon"><use href="#i-menu"/></svg></button>
+      <h1>{% block header %}Dashboard{% endblock %}</h1>
+      <div class="topbar-right">
+        {% if is_master and panels %}
+        <select class="panel-select" id="panel-select" aria-label="Active panel" title="Switch the panel you are managing">
+          <option value="*" {% if current_panel == '*' %}selected{% endif %}>All panels (master)</option>
+          {% for p in panels %}<option value="{{ p.id }}" {% if current_panel == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+        </select>
+        {% elif not is_master %}
+        <span class="panel-pill" title="Your isolated panel">{{ me.panel_name }}</span>
+        {% endif %}
+        <span class="clock" id="clock"></span>
+        <button class="icon-btn" id="theme-toggle" aria-label="Switch light / dark theme" title="Switch theme"><svg class="icon"><use href="#i-contrast"/></svg></button>
+        <a class="user-chip" href="{{ url_for('page_account') }}"><span class="avatar">{{ me.name[:1]|upper }}</span>{{ me.name }}</a>
+        <a class="icon-btn" href="{{ url_for('logout') }}" aria-label="Sign out" title="Sign out"><svg class="icon"><use href="#i-logout"/></svg></a>
+      </div>
+    </header>
+    {% if session.get('must_change') and request.endpoint != 'page_account' %}
+    <div class="banner">You are using a default password. <a href="{{ url_for('page_account') }}">Change it now</a>.</div>
+    {% endif %}
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">{{ brand_name }} {{ app_version }} · Developed by E.K Parvez, CTO, Fatema Tech Solution · bdtechnology2019@gmail.com</footer>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

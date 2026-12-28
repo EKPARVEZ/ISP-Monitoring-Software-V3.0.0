@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}MikroTik backup{% endblock %}
+{% block header %}MikroTik backup{% endblock %}
+{% block content %}
+<style>.row-wrap{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}.dest{border-top:1px solid var(--line-soft);padding-top:12px;display:grid;gap:10px}.note{padding:8px 12px;border-radius:8px;border:1px solid var(--line-soft);margin-top:6px}.note.warn{border-color:#d9822b}.note.ok{border-color:#2a9d8f}</style>
+<section class="card">
+  <div class="card-head"><h2>Back up now</h2><span class="sub">Saved on this server by router and date</span></div>
+  <div class="form-stack" style="max-width:none;padding:16px">
+    <div id="b-routers" class="row-wrap"></div>
+    <div class="row-wrap">
+      <label class="check"><input type="checkbox" id="n-rsc" checked><span><strong>.rsc</strong> <span class="muted small">readable text export, easy to restore part by part</span></span></label>
+      <label class="check"><input type="checkbox" id="n-backup" checked><span><strong>.backup</strong> <span class="muted small">full binary backup of the same RouterOS version</span></span></label>
+    </div>
+    <div class="row-wrap"><button class="btn primary" id="b-run"><svg class="icon sm"><use href="#i-download"/></svg>Back up now</button>
+      <span id="b-status" class="muted small"></span></div>
+    <div id="b-result"></div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Schedule and delivery</h2><span class="sub">Automatic backup at a fixed time</span></div>
+  <form id="s-form" class="form-stack" style="max-width:none;padding:16px">
+    <label class="check"><input type="checkbox" id="s-enabled"><span><strong>Run automatically</strong></span></label>
+    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <div class="field"><label for="s-time">Time (Bangladesh time)</label><input class="input" id="s-time" type="time" value="02:00"></div>
+      <div class="field"><label for="s-keep">Keep on this server (days)</label><input class="input" id="s-keep" type="number" min="1" max="3650" value="30"></div>
+      <div class="field"><label for="s-bpw">.backup file password</label><input class="input" id="s-bpw" type="password" autocomplete="new-password"><span class="hint muted small" id="s-bpw-hint">Empty = not encrypted</span></div>
+    </div>
+    <div class="field"><label>Days</label><div class="row-wrap" id="s-days"></div></div>
+    <div class="field"><label>Types</label><div class="row-wrap">
+      <label class="check"><input type="checkbox" id="s-rsc"><span>.rsc</span></label><label class="check"><input type="checkbox" id="s-backup"><span>.backup</span></label></div></div>
+    <div class="field"><label>Routers <span class="muted small">(none selected = all routers)</span></label><div class="row-wrap" id="s-routers"></div></div>
+    <label class="check"><input type="checkbox" id="s-sens"><span>Include passwords and secrets in .rsc <span class="muted small">(keep the files private)</span></span></label>
+
+    <h3 style="margin:12px 0 0">Send copies to</h3>
+    <div class="dest"><label class="check"><input type="checkbox" id="e-on"><span><strong>E-mail</strong> <span class="muted small">files attached, up to 24 MB</span></span></label>
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <div class="field"><label for="e-host">SMTP server</label><input class="input" id="e-host" placeholder="smtp.gmail.com"></div>
+        <div class="field"><label for="e-port">Port</label><input class="input" id="e-port" type="number" value="587"></div>
+        <div class="field"><label for="e-sec">Security</label><select class="input" id="e-sec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL (465)</option><option value="none">None</option></select></div>
+        <div class="field"><label for="e-user">Username</label><input class="input" id="e-user" autocomplete="off"></div>
+        <div class="field"><label for="e-pass">Password</label><input class="input" id="e-pass" type="password" autocomplete="new-password"><span class="hint muted small" id="e-pass-hint">Gmail needs an app password</span></div>
+        <div class="field"><label for="e-from">From</label><input class="input" id="e-from" placeholder="same as username"></div>
+        <div class="field"><label for="e-to">Send to</label><input class="input" id="e-to" placeholder="you@example.com"></div></div>
+      <button type="button" class="btn sm" data-test="email">Send test e-mail</button></div>
+    <div class="dest"><label class="check"><input type="checkbox" id="t-on"><span><strong>Telegram</strong> <span class="muted small">uses the bot from Settings → Telegram alerts, up to 50 MB</span></span></label>
+      <button type="button" class="btn sm" data-test="telegram">Send test file</button></div>
+    <div class="dest"><label class="check"><input type="checkbox" id="g-on"><span><strong>Google Drive</strong> <span class="muted small">folder / router / date</span></span></label>
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+        <div class="field"><label for="g-id">OAuth client ID</label><input class="input" id="g-id" autocomplete="off"></div>
+        <div class="field"><label for="g-secret">Client secret</label><input class="input" id="g-secret" type="password" autocomplete="new-password"><span class="hint muted small" id="g-secret-hint"></span></div>
+        <div class="field"><label for="g-token">Refresh token</label><input class="input" id="g-token" type="password" autocomplete="new-password"><span class="hint muted small" id="g-token-hint"></span></div>
+        <div class="field"><label for="g-folder">Main folder</label><input class="input" id="g-folder" value="MikroTik Backups"></div></div>
+      <span class="muted small">Create an OAuth client in Google Cloud Console (Drive API), then get a refresh token for scope <code>drive.file</code> from the OAuth Playground using your own client ID and secret.</span><br>
+      <button type="button" class="btn sm" data-test="gdrive">Upload test file</button></div>
+    <div class="dest"><label class="check"><input type="checkbox" id="w-on"><span><strong>WebDAV</strong> <span class="muted small">Nextcloud, ownCloud, NAS and similar</span></span></label>
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+        <div class="field"><label for="w-url">Folder URL</label><input class="input" id="w-url" placeholder="https://cloud.example.com/remote.php/dav/files/user/Backups"></div>
+        <div class="field"><label for="w-user">Username</label><input class="input" id="w-user" autocomplete="off"></div>
+        <div class="field"><label for="w-pass">Password</label><input class="input" id="w-pass" type="password" autocomplete="new-password"><span class="hint muted small" id="w-pass-hint"></span></div></div>
+      <button type="button" class="btn sm" data-test="webdav">Upload test file</button></div>
+    <div id="s-res"></div>
+    <div><button class="btn primary" type="submit">Save settings</button></div>
+    <p class="muted small">Router needs: /ip service ssh enabled, and a user with ssh, ftp, read, write, policy, test, sensitive rights. Set the SSH port in Settings → Routers if it is not 22.</p>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Saved backups</h2><span class="sub" id="f-dir"></span></div>
+  <div id="f-list"></div>
+</section>
+<section class="card">
+  <div class="card-head"><h2>History</h2></div>
+  <div id="l-table"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+let D = null, started = false;
+const csv = (sel) => $$(sel + ' input:checked').map(x => x.value);
+const chk = (name, val, on) => `<label class="check"><input type="checkbox" value="${esc(val)}" ${on ? 'checked' : ''}><span>${esc(name)}</span></label>`;
+
+function fill(s) {
+  $('#s-enabled').checked = s.enabled; $('#s-time').value = s.time; $('#s-keep').value = s.retention_days;
+  $('#s-rsc').checked = s.kinds.includes('rsc'); $('#s-backup').checked = s.kinds.includes('backup'); $('#s-sens').checked = s.sensitive;
+  $('#s-days').innerHTML = DAYS.map((d, i) => chk(d, i, s.days.includes(i))).join('');
+  $('#s-routers').innerHTML = D.routers.map(r => chk(r, r, s.routers.includes(r))).join('') || '<span class="muted">No routers yet</span>';
+  $('#s-bpw-hint').textContent = s.has_backup_password ? 'A password is saved. Type a new one to change it.' : 'Empty = not encrypted';
+  const e = s.email, g = s.gdrive, w = s.webdav;
+  $('#e-on').checked = e.enabled; $('#e-host').value = e.host; $('#e-port').value = e.port; $('#e-sec').value = e.security; $('#e-user').value = e.user; $('#e-from').value = e.from; $('#e-to').value = e.to;
+  $('#e-pass-hint').textContent = e.has_password ? 'Saved. Leave empty to keep it.' : 'Gmail needs an app password';
+  $('#t-on').checked = s.telegram.enabled;
+  $('#g-on').checked = g.enabled; $('#g-id').value = g.client_id; $('#g-folder').value = g.folder;
+  $('#g-secret-hint').textContent = g.has_client_secret ? 'Saved. Leave empty to keep it.' : ''; $('#g-token-hint').textContent = g.has_refresh_token ? 'Saved. Leave empty to keep it.' : '';
+  $('#w-on').checked = w.enabled; $('#w-url').value = w.url; $('#w-user').value = w.user; $('#w-pass-hint').textContent = w.has_password ? 'Saved. Leave empty to keep it.' : '';
+}
+const collect = () => ({
+  enabled: $('#s-enabled').checked, time: $('#s-time').value, retention_days: $('#s-keep').value, backup_password: $('#s-bpw').value,
+  days: csv('#s-days').map(Number), routers: csv('#s-routers'), sensitive: $('#s-sens').checked,
+  kinds: [$('#s-rsc').checked && 'rsc', $('#s-backup').checked && 'backup'].filter(Boolean),
+  email: { enabled: $('#e-on').checked, host: $('#e-host').value, port: $('#e-port').value, security: $('#e-sec').value, user: $('#e-user').value, password: $('#e-pass').value, from: $('#e-from').value, to: $('#e-to').value },
+  telegram: { enabled: $('#t-on').checked },
+  gdrive: { enabled: $('#g-on').checked, client_id: $('#g-id').value, client_secret: $('#g-secret').value, refresh_token: $('#g-token').value, folder: $('#g-folder').value },
+  webdav: { enabled: $('#w-on').checked, url: $('#w-url').value, user: $('#w-user').value, password: $('#w-pass').value },
+});
+
+function renderFiles() {
+  const by = {};
+  D.files.forEach(f => (by[f.date] ||= []).push(f));
+  const dates = Object.keys(by).sort().reverse();
+  $('#f-dir').textContent = 'Folder on server: ' + D.dir;
+  $('#f-list').innerHTML = dates.length ? dates.map(d => `<div class="table-wrap"><div style="padding:10px 16px 4px"><strong>${esc(d)}</strong> <span class="muted small">${by[d].length} file${by[d].length > 1 ? 's' : ''}</span></div>
+    <table class="table"><tbody>${by[d].map(f => `<tr><td>${esc(f.router)}</td><td><code>${esc(f.name)}</code></td><td><span class="tag">.${esc(f.kind)}</span></td><td class="num">${fmt.bytes(f.size)}</td>
+    <td class="actions"><a class="btn sm" href="/api/backups/file/${encodeURIComponent(f.router)}/${f.date}/${encodeURIComponent(f.name)}"><svg class="icon sm"><use href="#i-download"/></svg>Download</a>
+    <button class="btn sm ghost" data-del="${esc(f.router)}|${f.date}|${esc(f.name)}" aria-label="Delete"><svg class="icon sm"><use href="#i-trash"/></svg></button></td></tr>`).join('')}</tbody></table></div>`).join('')
+    : '<div class="empty"><strong>No backups yet</strong>Choose routers above and press Back up now.</div>';
+}
+function renderLog() {
+  $('#l-table').innerHTML = D.log.length ? `<table class="table"><thead><tr><th>Time</th><th>Router</th><th>Type</th><th>Result</th><th>Size</th><th>Details</th></tr></thead><tbody>` +
+    D.log.map(l => `<tr><td>${esc(new Date(l.ts * 1000).toLocaleString())}</td><td>${esc(l.router)}</td><td>${esc(l.kind)}</td><td>${l.status === 'ok' ? '<span class="badge up">OK</span>' : '<span class="badge down">Failed</span>'}</td><td class="num">${l.size ? fmt.bytes(l.size) : '—'}</td><td class="dim">${esc(l.detail)} ${l.trigger === 'schedule' ? '(scheduled)' : ''}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty"><strong>Nothing yet</strong>Backup results will appear here.</div>';
+}
+function renderRunners(keep) {
+  if (keep) return;
+  $('#b-routers').innerHTML = D.routers.map(r => chk(r, r, true)).join('') || '<span class="muted">Add a router in Settings first</span>';
+}
+function renderJob(j) {
+  $('#b-run').disabled = j.running;
+  $('#b-status').textContent = j.running ? `Working on ${j.current || '…'}` : '';
+  $('#b-result').innerHTML = (j.results || []).map(r => {
+    const bad = r.errors.length || r.deliveries.some(d => !d.ok);
+    return `<div class="note ${bad ? 'warn' : 'ok'}"><strong>${esc(r.router)}</strong>: ${r.files.map(f => `${esc(f.name)} (${fmt.bytes(f.size)})`).join(', ') || 'no file'}` +
+      r.errors.map(e => `<br>Failed ${esc(e)}`).join('') + r.deliveries.map(d => `<br>${d.ok ? 'Sent to' : 'Could not send to'} ${esc(d.dest)}${d.ok ? '' : ': ' + esc(d.error)}`).join('') + '</div>';
+  }).join('');
+}
+async function load(first) {
+  D = await api('/api/backups');
+  if (first) { fill(D.settings); renderRunners(false); }
+  renderFiles(); renderLog(); renderJob(D.job);
+}
+$('#b-run').addEventListener('click', async () => {
+  const kinds = [$('#n-rsc').checked && 'rsc', $('#n-backup').checked && 'backup'].filter(Boolean);
+  try { await api('/api/backups/run', { method: 'POST', body: { routers: csv('#b-routers'), kinds } }); ok('Backup started'); started = true; tick(); } catch (e) { fail(e); }
+});
+async function tick() {
+  const j = await api('/api/backups/job'); renderJob(j);
+  if (j.running) setTimeout(() => tick().catch(() => {}), 2000); else if (started) { started = false; load(false).catch(fail); }
+}
+$('#s-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  try { await api('/api/backups/settings', { method: 'POST', body: collect() }); ok('Backup settings saved'); await load(true); ['#s-bpw', '#e-pass', '#g-secret', '#g-token', '#w-pass'].forEach(x => $(x).value = ''); } catch (err) { fail(err); }
+});
+$$('[data-test]').forEach(b => b.addEventListener('click', ev => {
+  busy(ev.currentTarget, async () => {
+    try { await api('/api/backups/test_dest', { method: 'POST', body: { kind: b.dataset.test, settings: collect() } }); ok('Test file sent'); } catch (err) { fail(err); }
+  }, 'Testing…');
+}));
+$('#f-list').addEventListener('click', async e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const [router, date, name] = b.dataset.del.split('|');
+  if (await confirmDialog(`Delete ${name} from this server? Copies already sent to e-mail or cloud stay there.`, { title: 'Delete backup', confirmText: 'Delete', danger: true })) {
+    try { await api('/api/backups/file', { method: 'DELETE', body: { router, date, name } }); ok('Deleted'); load(false); } catch (err) { fail(err); }
+  }
+});
+load(true).then(() => { if (D.job.running) { started = true; tick(); } }).catch(fail);
+</script>
+{% endblock %}

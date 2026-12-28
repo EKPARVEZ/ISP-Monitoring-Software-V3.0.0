@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Router health & SFP{% endblock %}
+{% block header %}Router health &amp; SFP{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="card-head"><h2>Router</h2>
+    <div class="card-tools"><select class="input" id="router" aria-label="Router"></select>
+      <button class="btn primary" id="reload"><svg class="icon sm"><use href="#i-refresh"/></svg>Read now</button></div></div>
+</section>
+<div id="msg"></div>
+<div id="out" hidden>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid cols-2" style="margin-bottom:20px">
+    <section class="card"><div class="card-head"><h2>System</h2></div><div class="card-body"><div class="kv" id="sys"></div></div></section>
+    <section class="card"><div class="card-head"><h2>Sensors &amp; CPU cores</h2></div><div class="card-body"><div class="kv" id="sensors"></div></div></section>
+  </div>
+  <section class="card">
+    <div class="card-head"><h2>SFP / optical modules</h2><span class="sub">Receive power below −27 dBm or above −3 dBm is flagged</span></div>
+    <div id="sfp"></div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const sel = $('#router');
+function tile(label, value, foot, cls) { return `<div class="tile"><div class="tile-label">${esc(label)}</div><div class="tile-value ${cls || ''}">${esc(value)}</div><div class="tile-foot">${esc(foot || '')}</div></div>`; }
+const pctCls = v => v === null || v === undefined ? '' : v >= 90 ? 'down' : v >= 75 ? 'warn' : '';
+const dbm = v => { const n = parseFloat(v); return isNaN(n) ? null : n; };
+
+async function init() {
+  const routers = await api('/api/routers');
+  const names = Object.keys(routers);
+  if (!names.length) { $('#msg').innerHTML = '<section class="card"><div class="empty"><strong>No routers added</strong>Add a MikroTik router in Settings first.</div></section>'; $('#reload').disabled = true; return; }
+  sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+  const last = (() => { try { return localStorage.getItem('ispmon-health-router'); } catch (e) { return null; } })();
+  if (last && names.includes(last)) sel.value = last;
+  poll(load, 30000);
+}
+
+async function load() {
+  if (!sel.value) return;
+  try { localStorage.setItem('ispmon-health-router', sel.value); } catch (e) { }
+  let d;
+  try { d = await api('/api/health/' + encodeURIComponent(sel.value)); }
+  catch (err) { $('#out').hidden = true; $('#msg').innerHTML = `<div class="notice bad" role="alert">${esc(err.message)}</div>`; return; }
+  $('#msg').innerHTML = ''; $('#out').hidden = false;
+  $('#tiles').innerHTML = tile('CPU load', d.cpu_load + '%', `${d.cpu_count} core(s) · ${d.cpu_freq} MHz`, pctCls(d.cpu_load)) +
+    tile('Memory used', d.mem_used_pct === null ? '—' : d.mem_used_pct + '%', `${fmt.bytes(d.total_memory - d.free_memory)} of ${fmt.bytes(d.total_memory)}`, pctCls(d.mem_used_pct)) +
+    tile('Disk used', d.hdd_used_pct === null ? '—' : d.hdd_used_pct + '%', '', pctCls(d.hdd_used_pct)) + tile('Uptime', d.uptime, d.identity);
+  const kv = (k, v) => `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`;
+  $('#sys').innerHTML = kv('Identity', d.identity || '—') + kv('Board', d.board || '—') + kv('RouterOS', d.version || '—') + kv('CPU', d.cpu_model || '—');
+  $('#sensors').innerHTML = (d.health.length ? d.health.map(h => kv(h.name, h.value + (h.type ? ' ' + ({ C: '°C', V: 'V', W: 'W', rpm: ' rpm' }[h.type] || h.type) : ''))).join('') : '') +
+    d.cores.map((c, i) => kv('Core ' + i, c.load + '%')).join('') || '<span class="muted">No sensors reported by this model.</span>';
+  $('#sfp').innerHTML = d.sfp.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Interface</th><th>Module</th><th>Link</th><th class="num">Temp</th><th class="num">Voltage</th><th class="num">TX power</th><th class="num">RX power</th></tr></thead><tbody>` +
+    d.sfp.map(s => { const rx = dbm(s.rx), bad = rx !== null && (rx < -27 || rx > -3), link = String(s.status).includes('link-ok');
+      return `<tr class="${bad ? 'is-warn' : ''}"><td><strong>${esc(s.interface)}</strong></td><td>${esc(s.model)}<div class="small muted">${esc(s.vendor)}</div></td><td>${link ? badge('up', s.rate || 'Link ok') : badge('down', s.status)}</td>
+      <td class="num">${esc(s.temp)} °C</td><td class="num">${esc(s.voltage)} V</td><td class="num">${esc(s.tx)} dBm</td><td class="num">${bad ? badge('warn', s.rx + ' dBm') : esc(s.rx) + ' dBm'}</td></tr>`; }).join('') + '</tbody></table></div>'
+    : '<div class="empty"><strong>No SFP modules reported</strong>This router has no optical modules with diagnostics (DDM).</div>';
+}
+sel.addEventListener('change', load);
+$('#reload').addEventListener('click', e => busy(e.currentTarget, load, 'Reading…'));
+init().catch(fail);
+</script>
+{% endblock %}
