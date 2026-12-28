@@ -115,3 +115,4 @@ Parameter paths are read from each device (TR-098 and TR-181); changes are logge
 ## Top destinations (dashboard)
 Counts new connections from each router's connection table, groups the destination /24 by owner (ASN, looked up on ip-api.com) and shows the top 5 as a donut. Settings → Tuning turns it on/off and sets the sample interval. Needs internet access on the server.
 # ISP-Monitoring-Software-V3.0.0
+# ISP-Monitor-Pro
